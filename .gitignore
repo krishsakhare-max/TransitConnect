@@ -1,0 +1,12 @@
+node_modules
+dist
+.vercel
+.env
+.env.local
+.env.*.local
+.data
+.data/
+vite.config.js
+vite.config.d.ts
+*.tsbuildinfo
+.DS_Store
