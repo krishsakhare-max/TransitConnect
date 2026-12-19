@@ -1,0 +1,8 @@
+node_modules
+dist
+client/dist
+coverage
+package-lock.json
+public/bmtc-gtfs
+client/public/data
+bmtc-gtfs.zip
