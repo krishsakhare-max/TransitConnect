@@ -1,118 +1,111 @@
 # TransitConnect
 
-TransitConnect is a React + TypeScript frontend for multi-city public-transport discovery. It gives commuters a fast-login entry point, visualizes high-demand transit hubs on a city heatmap, and suggests the quickest metro + bus chain between a start point and a destination.
+TransitConnect is a full-stack plain JavaScript web application that helps commuters in **Bengaluru** and **Ahmedabad** plan multimodal metro + bus + walking trips and share carpool rides with real accounts and PostgreSQL persistence.
 
-## What is included
-
-- Login screen with name and email capture
-- City chooser for Bengaluru or Ahmedabad
-- Mobility dashboard with a transit heatmap for the selected city
-- Route planner with start and destination search
-- Carpool request tab that publishes ride offers onto the map
-- Timed journey steps with transfer suggestions
-- Seeded metro + bus corridor datasets designed for future live-data integration
-- Small Node backend for shared carpool and saved-route storage
-- Vercel-friendly Vite setup
-
-## Tech stack
-
-- React
-- TypeScript
-- Vite
-- HTML + CSS
-
-## Data notes
-
-This MVP uses curated static snapshots so the frontend stays deployable without a backend. The structure is intentionally shaped so you can replace the seeded city datasets with live feeds later and replace `carpoolSeed.ts` with a real backend feed when you want true multi-user sharing.
-
-The repo now also includes a lightweight local backend at `server.js`. It stores shared
-carpool requests and saved routes in `.data/transit-backend.json` and exposes:
-
-- `GET /api/health`
-- `GET /api/carpool/:cityId`
-- `POST /api/carpool/:cityId`
-- `POST /api/carpool/:cityId/:requestId/accept`
-- `GET /api/saved-routes/:cityId`
-- `POST /api/saved-routes/:cityId`
-- `POST /api/saved-routes/:cityId/:routeId/use`
-
-Reference sources used while shaping the datasets and integration plan:
-
-- GMRC Ahmedabad Metro project overview:
-  [gujaratmetrorail.com/project-overview](https://www.gujaratmetrorail.com/project-overview/)
-- GMRC Ahmedabad Metro route PDF:
-  [gujaratmetrorail.com Route PDF](https://www.gujaratmetrorail.com/ahmedabad/wp-content/uploads/RoutInfo/Route.pdf)
-- Ahmedabad Janmarg BRTS planner:
-  [ahmedabadbrts.org/plan](https://www.ahmedabadbrts.org/plan/)
-- Ahmedabad AMTS route summary:
-  [ahmedabadcity.in/AMTS.aspx](https://www.ahmedabadcity.in/AMTS.aspx)
-- Open Ahmedabad community data platform:
-  [openahmedabad.github.io](https://openahmedabad.github.io/)
-- Open-source Namma Metro station geometry reference for Bengaluru:
-  [geohacker/namma-metro](https://github.com/geohacker/namma-metro)
-- BMTC GTFS-style open-source reference for Bengaluru:
-  [Vonter/bmtc-gtfs](https://github.com/Vonter/bmtc-gtfs)
-- Vercel guide for deploying Vite apps:
-  [vercel.com/guides/deploying-vite-with-vercel](https://vercel.com/guides/deploying-vite-with-vercel)
-
-## Run locally
-
-1. Install Node.js with npm if they are not already available.
-2. Install dependencies:
-
-```bash
-npm install
-```
-
-3. Start the dev server:
-
-```bash
-npm run dev
-```
-
-4. In a second terminal, start the backend:
-
-```bash
-npm run server
-```
-
-5. Build for production:
-
-```bash
-npm run build
-```
-
-## Google Maps search suggestions
-
-To enable Google Maps place autocomplete and text search in the planner, create a local
-`.env` file in the project root and add:
-
-```bash
-VITE_GOOGLE_MAPS_API_KEY=your_google_maps_api_key_here
-VITE_API_BASE_URL=http://localhost:8787
-```
-
-You can copy `.env.example` as a starting point. The app uses this key only in the browser
-to load Google Places suggestions and to resolve free-text locations like societies,
-landmarks, and addresses.
-
-## Deploy to Vercel
-
-1. Push this folder to GitHub.
-2. Import the repository in Vercel.
-3. Vercel will auto-detect the Vite project.
-4. Use these build settings if prompted:
+## Architecture
 
 ```text
-Framework Preset: Vite
-Build Command: npm run build
-Output Directory: dist
-Install Command: npm install
+Browser (React 18 + Vite + Leaflet + Service Worker)
+   │
+   ├── Dev: Vite proxy (/api -> http://localhost:8787)
+   └── Prod: Express 4 serves both /api/* and client/dist
+          │
+          ▼
+   Express 4 API (zod, bcryptjs, JWT HttpOnly cookie, helmet, rate-limit, pino)
+          │
+          ▼
+   PostgreSQL 14+ (pg driver, advisory-locked SQL migrations)
 ```
 
-## Upgrade path for a production version
+## Local Setup
 
-1. Add a geocoder so users can type any city address, not just known hubs.
-2. Move data fetching into Vercel Functions or another backend to ingest GTFS or GTFS-RT feeds.
-3. Replace the seeded transit graphs with full live schedule data.
-4. Add live service alerts, fare estimates, and accessibility filters.
+1. **Prerequisites**: Node.js 20+, PostgreSQL 14+ (or Docker Compose).
+2. **Start PostgreSQL** (via Docker):
+   ```bash
+   docker compose up -d postgres
+   ```
+3. **Configure environment**:
+   ```bash
+   cp server/.env.example server/.env
+   # Set a strong 32+ char JWT_SECRET and your DATABASE_URL
+   ```
+4. **Install dependencies & build GTFS data**:
+   ```bash
+   npm install
+   npm run build:gtfs
+   ```
+5. **Run in development** (starts Express backend on `:8787` and Vite client on `:5173`):
+   ```bash
+   npm run dev
+   ```
+
+## Scripts
+
+| Command                | Description                                                             |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `npm run dev`          | Run server and client concurrently                                      |
+| `npm run build:gtfs`   | Build `client/public/data/bmtc-gtfs.json` from `public/bmtc-gtfs/*.txt` |
+| `npm run build`        | Build GTFS JSON and production Vite client                              |
+| `npm start`            | Start production Express server                                         |
+| `npm run migrate`      | Run pending SQL migrations                                              |
+| `npm run lint`         | Run ESLint (flat config) across all workspaces                          |
+| `npm run format:check` | Verify Prettier formatting                                              |
+| `npm run test:client`  | Run Vitest + React Testing Library client tests                         |
+| `npm run test:server`  | Run Vitest + Supertest server tests (requires Postgres)                 |
+
+## Environment Variables
+
+| Variable           | Required | Default       | Description                                    |
+| ------------------ | -------- | ------------- | ---------------------------------------------- |
+| `DATABASE_URL`     | Yes      | —             | PostgreSQL connection string                   |
+| `JWT_SECRET`       | Yes      | —             | HS256 signing secret (min 32 chars)            |
+| `NODE_ENV`         | No       | `development` | `development`, `test`, or `production`         |
+| `PORT`             | No       | `8787`        | HTTP server port                               |
+| `CORS_ORIGINS`     | No       | `""`          | Comma-separated allowed cross-origins          |
+| `DATABASE_SSL`     | No       | `false`       | Enable TLS for Postgres (`true` on Render)     |
+| `CSP_MODE`         | No       | `enforce`     | `enforce`, `report-only`, or `off`             |
+| `STATIC_DIR`       | No       | `""`          | Path to built client (`client/dist` in Docker) |
+| `LOG_LEVEL`        | No       | `info`        | Pino log level                                 |
+| `MIGRATE_ON_START` | No       | `true`        | Run SQL migrations automatically on boot       |
+
+## API Endpoints
+
+| Method   | Path                              | Auth    | Description                                   |
+| -------- | --------------------------------- | ------- | --------------------------------------------- |
+| `GET`    | `/api/health`                     | Public  | DB connectivity check (`200` / `503`)         |
+| `POST`   | `/api/auth/register`              | Public  | Register user, set `tc_session` cookie        |
+| `POST`   | `/api/auth/login`                 | Public  | Sign in, set `tc_session` cookie              |
+| `POST`   | `/api/auth/logout`                | Public  | Clear `tc_session` cookie (`204`)             |
+| `GET`    | `/api/auth/me`                    | Session | Return current user                           |
+| `GET`    | `/api/carpool/:city`              | Session | List open rides (`bangalore` / `ahmedabad`)   |
+| `POST`   | `/api/carpool/:city`              | Session | Create ride (max 5 open future rides/user)    |
+| `POST`   | `/api/carpool/:city/:id/accept`   | Session | Join ride (`SELECT ... FOR UPDATE` seat lock) |
+| `DELETE` | `/api/carpool/:city/:id/accept`   | Session | Leave ride (idempotent)                       |
+| `DELETE` | `/api/carpool/:city/:id`          | Session | Cancel own ride                               |
+| `GET`    | `/api/saved-routes/:city`         | Session | List user's saved routes                      |
+| `POST`   | `/api/saved-routes/:city`         | Session | Upsert saved route (cap 50/city)              |
+| `POST`   | `/api/saved-routes/:city/:id/use` | Session | Touch `last_used_at`                          |
+| `DELETE` | `/api/saved-routes/:city/:id`     | Session | Delete saved route                            |
+
+## Deploy (Docker / Render)
+
+- **Docker Compose**:
+  ```bash
+  docker compose --profile app up --build
+  ```
+- **Render**: Import `render.yaml` as a Render Blueprint; it provisions `transit-connect-db` (Postgres) and the Docker web service with `JWT_SECRET` auto-generated and `DATABASE_URL` wired.
+
+## Data Sources & Known Limitations
+
+- **BMTC (Bengaluru Bus) GTFS**: Live-maintained static GTFS (`2026-12-04` to `2027-12-04`, 9,979 stops / 8,548 patterns) from `https://github.com/Vonter/bmtc-gtfs`.
+- **Namma Metro (BMRCL) GTFS**: Official/community GTFS (`2026-12-05` to `2027-12-05`, 182 stops / 21 patterns) from `https://github.com/Vonter/bmrcl-gtfs`.
+- **Ahmedabad AMTS + Janmarg BRTS GTFS**: Automated static GTFS (`2026-09-30` to `2027-03-29`, 3,203 stops / 974 patterns) from `https://github.com/croyla/amd-gtfs` (Mobility Database `mdb-3131`).
+- **Ahmedabad Metro (GMRC) GTFS**: GTFS feed (`gujarat/ahmedabad/metro.zip`) from `https://github.com/reclaimchennai/India_GTFS`, alongside official corridor references from `https://www.gujaratmetrorail.com/project-overview/`.
+- **Real-time (GTFS-RT)**: BMTC and BMRCL stream live telemetry through India Urban Data Exchange (IUDX) / DULT, which requires agency/developer registration; there is no anonymous public GTFS-RT endpoint.
+- Run `npm run fetch:gtfs` at any time to download the latest GTFS ZIPs and rebuild `client/public/data/*.json`.
+
+## Security Notes
+
+- Passwords hashed with `bcryptjs` (cost 12); login timing equalized with a dummy hash for unknown emails.
+- `tc_session` cookie is `HttpOnly`, `SameSite=Lax`, `Secure` in production; JWTs are verified and re-checked against `users` on every request.
+- Helmet CSP, Origin-header CSRF defence on mutating `/api` routes, 20 KB JSON body cap, and IP rate limiting (`20 / 15m` on `/api/auth`, `300 / 1m` on `/api`).

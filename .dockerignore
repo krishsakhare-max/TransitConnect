@@ -1,0 +1,12 @@
+node_modules
+client/node_modules
+server/node_modules
+client/dist
+.git
+.env
+.env.local
+.data
+coverage
+*.ts
+*.tsx
+*.tsbuildinfo
