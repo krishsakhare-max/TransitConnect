@@ -10,11 +10,19 @@ export {
   CROWD_OPTIONS,
   CROWD_SCORES,
   PREFERENCE_OPTIONS,
+  RAPTOR_DEFAULTS,
+  VALUE_OF_TIME_PROFILES,
   computeTransitionCost,
   getEdgeFare,
   getEdgeTravelMinutes,
 } from "./preferences.js";
 export { planTransitJourney } from "./dijkstra.js";
+export {
+  findNearbyStops,
+  formatMinutesToHHMM,
+  mergeCityFeeds,
+  planRaptorJourneys,
+} from "./raptor.js";
 export {
   resolveTransitLocation,
   resolveTransitLocationFromCoordinates,

@@ -354,11 +354,45 @@ export function planTransitJourney({
     };
   }
 
-  const startKey = `${origin.id}::`;
+  // If origin has no outgoing transit edges, bridge to the nearest connected transit stop
+  let effectiveOrigin = origin;
+  let originBridgeSeg = null;
+  if ((adjacency.get(origin.id) ?? []).length === 0) {
+    let nearestHub = null;
+    let nearestHubDist = Infinity;
+    for (const candidate of nodes) {
+      if (candidate.id === origin.id) continue;
+      if ((adjacency.get(candidate.id) ?? []).length === 0) continue;
+      const d = haversineKm(origin.lat, origin.lng, candidate.lat, candidate.lng);
+      if (d < nearestHubDist) {
+        nearestHubDist = d;
+        nearestHub = candidate;
+      }
+    }
+    if (nearestHub) {
+      const gapKm = Math.max(0.2, Number(nearestHubDist.toFixed(1)));
+      const isWalkable = gapKm <= 1.2;
+      const gapMinutes = isWalkable
+        ? Math.max(2, Math.round((gapKm / 5) * 60))
+        : Math.max(5, Math.round(gapKm * 3.2));
+      const gapFare = isWalkable ? 0 : Math.round(30 + gapKm * 15);
+      effectiveOrigin = nearestHub;
+      originBridgeSeg = {
+        fromName: preWalkLabel || origin.name,
+        toName: nearestHub.name,
+        mode: isWalkable ? "walk" : "auto",
+        line: isWalkable ? `Walk (${gapKm} km)` : `Auto / Taxi to ${nearestHub.name} (${gapKm} km)`,
+        minutes: gapMinutes,
+        fare: gapFare,
+      };
+    }
+  }
+
+  const startKey = `${effectiveOrigin.id}::`;
   const dist = new Map([[startKey, 0]]);
   const prev = new Map();
   const visited = new Set();
-  const queue = [{ key: startKey, nodeId: origin.id, line: "", cost: 0 }];
+  const queue = [{ key: startKey, nodeId: effectiveOrigin.id, line: "", cost: 0 }];
 
   let bestEndKey = null;
   let bestEndCost = Infinity;
@@ -402,6 +436,138 @@ export function planTransitJourney({
   }
 
   if (!bestEndKey || !Number.isFinite(bestEndCost)) {
+    // Find the reachable node from origin that gets geographically closest to destination
+    let closestNode = null;
+    let closestKey = null;
+    let closestDistKm = Infinity;
+
+    for (const [key] of dist.entries()) {
+      const [nodeId] = key.split("::");
+      if (nodeId === origin.id) continue;
+      const candidateNode = nodeLookup.get(nodeId);
+      if (!candidateNode) continue;
+      const dKm = haversineKm(
+        candidateNode.lat,
+        candidateNode.lng,
+        destination.lat,
+        destination.lng,
+      );
+      if (dKm < closestDistKm) {
+        closestDistKm = dKm;
+        closestNode = candidateNode;
+        closestKey = key;
+      }
+    }
+
+    if (closestNode && closestKey) {
+      const partialEdges = [];
+      let pCursor = closestKey;
+      while (prev.has(pCursor)) {
+        const step = prev.get(pCursor);
+        partialEdges.unshift(step.edge);
+        pCursor = step.prevKey;
+      }
+
+      const gapKm = Math.max(0.2, Number(closestDistKm.toFixed(1)));
+      const isWalkable = gapKm <= 1.2;
+      const gapMinutes = isWalkable
+        ? Math.max(2, Math.round((gapKm / 5) * 60))
+        : Math.max(5, Math.round(gapKm * 3.2));
+      const gapFare = isWalkable ? 0 : Math.round(30 + gapKm * 15);
+
+      const mergedPartial = mergeRawLegs(
+        partialEdges,
+        nodeLookup,
+        baseTime,
+        observedCrowd,
+        preWalkMinutes > 0 && preWalkLabel
+          ? { minutes: preWalkMinutes, fromLabel: preWalkLabel, toName: origin.name }
+          : null,
+        null,
+      );
+
+      if (originBridgeSeg) {
+        const bDepart = new Date(baseTime);
+        const bArrive = new Date(bDepart.getTime() + originBridgeSeg.minutes * 60 * 1000);
+        mergedPartial.segments.unshift({
+          id: `origin-bridge-${origin.id}-${effectiveOrigin.id}`,
+          from: originBridgeSeg.fromName,
+          to: originBridgeSeg.toName,
+          mode: originBridgeSeg.mode,
+          line: originBridgeSeg.line,
+          departAt: bDepart,
+          arriveAt: bArrive,
+          waitMinutes: 0,
+          afterHours: false,
+          minutes: originBridgeSeg.minutes,
+          fare: originBridgeSeg.fare,
+          stopCount: 1,
+          intermediateStops: [],
+          actionLabel: `Board at ${originBridgeSeg.toName}`,
+        });
+        mergedPartial.totalMinutes += originBridgeSeg.minutes;
+        mergedPartial.totalFare += originBridgeSeg.fare;
+      }
+
+      const lastSeg = mergedPartial.segments[mergedPartial.segments.length - 1];
+      const gapDepart = lastSeg ? new Date(lastSeg.arriveAt) : new Date(baseTime);
+      const gapArrive = new Date(gapDepart.getTime() + gapMinutes * 60 * 1000);
+
+      mergedPartial.segments.push({
+        id: `closest-gap-${closestNode.id}-${destination.id}`,
+        from: closestNode.name,
+        to: postWalkLabel || destination.name,
+        fromNode: closestNode,
+        toNode: destination,
+        mode: isWalkable ? "walk" : "auto",
+        line: isWalkable
+          ? `Walk (${gapKm} km)`
+          : `Auto / Taxi from ${closestNode.name} (${gapKm} km)`,
+        departAt: gapDepart,
+        arriveAt: gapArrive,
+        waitMinutes: 0,
+        afterHours: false,
+        minutes: gapMinutes,
+        fare: gapFare,
+        stopCount: 1,
+        intermediateStops: [],
+        actionLabel: `Arrive at ${postWalkLabel || destination.name}`,
+      });
+
+      const totalMinutes = mergedPartial.totalMinutes + gapMinutes;
+      const totalFare = mergedPartial.totalFare + gapFare;
+      const transferCount = Math.max(0, mergedPartial.linesUsed.length - 1);
+      const routeNodeIds = [origin.id, ...partialEdges.map((e) => e.to), destination.id];
+
+      return {
+        origin,
+        destination,
+        generatedAt: baseTime,
+        preference,
+        observedCrowd,
+        segments: mergedPartial.segments,
+        totalMinutes,
+        totalWalkingMinutes: mergedPartial.totalWalkingMinutes + (isWalkable ? gapMinutes : 0),
+        totalFare,
+        transferCount,
+        linesUsed: mergedPartial.linesUsed,
+        interchanges: mergedPartial.interchanges,
+        hasAfterHoursWait: mergedPartial.hasAfterHoursWait,
+        nextServiceInfo: null,
+        safetyScore: 84,
+        crowdScore: CROWD_SCORES[observedCrowd] ?? 56,
+        crowdLevel: observedCrowd,
+        routeNodeIds,
+        summary: `${totalMinutes} min • ₹${totalFare} • Closest stop: ${closestNode.name} (${gapKm} km away)`,
+        navigationSteps: mergedPartial.segments.map(
+          (seg, idx) => `${idx + 1}. ${seg.line}: ${seg.from} → ${seg.to} (${seg.minutes} min).`,
+        ),
+        lastMileSuggestions: buildLastMileSuggestions(destination, gapMinutes),
+        relevantAlerts: [],
+        cabFallback: null,
+      };
+    }
+
     return {
       origin,
       destination,
@@ -450,6 +616,29 @@ export function planTransitJourney({
       ? { minutes: postWalkMinutes, fromName: destination.name, toLabel: postWalkLabel }
       : null,
   );
+
+  if (originBridgeSeg) {
+    const bDepart = new Date(baseTime);
+    const bArrive = new Date(bDepart.getTime() + originBridgeSeg.minutes * 60 * 1000);
+    merged.segments.unshift({
+      id: `origin-bridge-${origin.id}-${effectiveOrigin.id}`,
+      from: originBridgeSeg.fromName,
+      to: originBridgeSeg.toName,
+      mode: originBridgeSeg.mode,
+      line: originBridgeSeg.line,
+      departAt: bDepart,
+      arriveAt: bArrive,
+      waitMinutes: 0,
+      afterHours: false,
+      minutes: originBridgeSeg.minutes,
+      fare: originBridgeSeg.fare,
+      stopCount: 1,
+      intermediateStops: [],
+      actionLabel: `Board at ${originBridgeSeg.toName}`,
+    });
+    merged.totalMinutes += originBridgeSeg.minutes;
+    merged.totalFare += originBridgeSeg.fare;
+  }
 
   const transferCount = Math.max(0, merged.linesUsed.length - 1);
   const relevantAlerts = alerts.filter(

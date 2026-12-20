@@ -31,7 +31,7 @@ export default function TransitMap({
   cityId,
   nodes,
   edges,
-  routeNodeIds = [],
+  selectedJourney = null,
   bounds,
   carpoolRequests = [],
   selectedCarpoolId = null,
@@ -282,23 +282,51 @@ export default function TransitMap({
       ).addTo(edgesLayer);
     }
 
-    if (routeNodeIds.length >= 2) {
-      const latLngs = routeNodeIds
-        .map((id) => nodeLookup.get(id))
-        .filter(Boolean)
-        .map((n) => [n.lat, n.lng]);
+    if (selectedJourney?.legs?.length) {
+      for (const leg of selectedJourney.legs) {
+        const legColor = modeColors[leg.mode] ?? modeColors.metro;
+        const isDashed = leg.mode === "walk" || leg.mode === "auto" || leg.mode === "taxi";
+        const points =
+          Array.isArray(leg.shape) && leg.shape.length >= 2
+            ? leg.shape
+            : leg.fromCoords && leg.toCoords
+              ? [leg.fromCoords, leg.toCoords]
+              : [];
 
-      if (latLngs.length >= 2) {
-        L.polyline(latLngs, {
-          color: "#ffffff",
-          weight: 7,
-          opacity: 0.9,
-        }).addTo(route);
-        L.polyline(latLngs, {
-          color: "#3cd2b5",
-          weight: 4.5,
-          opacity: 1,
-        }).addTo(route);
+        if (points.length >= 2) {
+          L.polyline(points, {
+            color: legColor,
+            weight: isDashed ? 3.5 : 5,
+            opacity: 0.95,
+            dashArray: isDashed ? "6 8" : undefined,
+          })
+            .bindTooltip(`${leg.routeName}: ${leg.from} → ${leg.to}`)
+            .addTo(route);
+        }
+
+        if (leg.mode !== "walk" && leg.fromCoords) {
+          L.circleMarker(leg.fromCoords, {
+            radius: 7,
+            color: "#ffffff",
+            weight: 2,
+            fillColor: legColor,
+            fillOpacity: 1,
+          })
+            .bindPopup(`<strong>Board ${leg.routeName}</strong><br/>${leg.from}`)
+            .addTo(route);
+        }
+
+        if (leg.mode !== "walk" && leg.toCoords) {
+          L.circleMarker(leg.toCoords, {
+            radius: 7,
+            color: "#ffffff",
+            weight: 2,
+            fillColor: legColor,
+            fillOpacity: 1,
+          })
+            .bindPopup(`<strong>Drop-off</strong><br/>${leg.to}`)
+            .addTo(route);
+        }
       }
     }
 
@@ -306,18 +334,17 @@ export default function TransitMap({
     const visibleNodes = nodes.filter((node) => {
       if (activeMode !== "all" && !node.modes?.includes(activeMode)) return false;
       if (zoom <= 12 && node.kind !== "interchange" && (node.demandScore ?? 0) < 60) {
-        return routeNodeIds.includes(node.id);
+        return false;
       }
       return true;
     });
 
     for (const node of visibleNodes) {
-      const isOnRoute = routeNodeIds.includes(node.id);
       const color = node.modes?.includes("metro") ? modeColors.metro : modeColors.brts;
       const marker = L.circleMarker([node.lat, node.lng], {
-        radius: isOnRoute ? 7.5 : zoom >= 14 ? 6 : 4.5,
-        color: isOnRoute ? "#ffffff" : color,
-        weight: isOnRoute ? 2.5 : 1.5,
+        radius: zoom >= 14 ? 6 : 4.5,
+        color,
+        weight: 1.5,
         fillColor: color,
         fillOpacity: 0.95,
       });
@@ -383,7 +410,7 @@ export default function TransitMap({
     cityId,
     nodes,
     edges,
-    routeNodeIds,
+    selectedJourney,
     activeMode,
     carpoolRequests,
     selectedCarpoolId,

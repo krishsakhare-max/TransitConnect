@@ -12,8 +12,20 @@ const SEVERITY_ICON = {
   low: "ℹ️",
 };
 
+const dateFmt = new Intl.DateTimeFormat("en-IN", {
+  day: "numeric",
+  month: "short",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export default function AlertsPanel({
   city,
+  alerts,
+  source = "live",
+  updatedAt,
+  loading = false,
+  onRefresh,
   followedLines = [],
   onToggleFollowLine,
   onPlanAround,
@@ -21,7 +33,7 @@ export default function AlertsPanel({
   const [filterMode, setFilterMode] = useState("all");
 
   const sortedAlerts = useMemo(() => {
-    const raw = [...(city.alerts ?? [])];
+    const raw = [...(alerts ?? city.alerts ?? [])];
     raw.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 9) - (SEVERITY_RANK[b.severity] ?? 9));
 
     if (filterMode === "followed") {
@@ -30,12 +42,22 @@ export default function AlertsPanel({
       );
     }
     return raw;
-  }, [city.alerts, filterMode, followedLines]);
+  }, [alerts, city.alerts, filterMode, followedLines]);
 
   return (
     <section className="surface-card" aria-label="Service alerts">
       <div className="section-header-row">
-        <h1 className="screen-title">{city.label} Alerts</h1>
+        <div>
+          <h1 className="screen-title">{city.label} Alerts</h1>
+          <div className="caption muted">
+            {source === "live"
+              ? "Live transit updates"
+              : source === "cached"
+                ? "Cached live updates"
+                : "Offline fallback alerts"}
+            {updatedAt ? ` • ${dateFmt.format(new Date(updatedAt))}` : ""}
+          </div>
+        </div>
         <div className="pill-row" role="group" aria-label="Filter alerts">
           <button
             type="button"
@@ -51,10 +73,24 @@ export default function AlertsPanel({
           >
             Followed ★ ({followedLines.length})
           </button>
+          {onRefresh ? (
+            <button
+              type="button"
+              className="icon-btn"
+              disabled={loading}
+              onClick={onRefresh}
+              aria-label="Refresh live alerts"
+              title="Refresh live alerts"
+            >
+              {loading ? "…" : "↻"}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {sortedAlerts.length === 0 ? (
+      {loading && sortedAlerts.length === 0 ? (
+        <p className="empty-state">Fetching live transit alerts...</p>
+      ) : sortedAlerts.length === 0 ? (
         <p className="empty-state">
           {filterMode === "followed"
             ? "No alerts on your followed lines. Tap ☆ on any line pill to follow it."
@@ -68,7 +104,19 @@ export default function AlertsPanel({
                 <span aria-hidden="true">{SEVERITY_ICON[alert.severity] ?? "ℹ️"}</span>
                 <strong>{alert.title}</strong>
               </div>
-              <p className="caption muted alert-detail">{alert.description}</p>
+              <p className="caption muted alert-detail">
+                {alert.description}
+                {alert.publishedAt ? ` • ${dateFmt.format(new Date(alert.publishedAt))}` : ""}
+                {alert.url ? (
+                  <>
+                    {" "}
+                    •{" "}
+                    <a href={alert.url} target="_blank" rel="noreferrer" className="accent-text">
+                      Read ↗
+                    </a>
+                  </>
+                ) : null}
+              </p>
 
               <div className="alert-footer">
                 <div className="pill-row">
