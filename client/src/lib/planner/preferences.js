@@ -37,6 +37,30 @@ export const CROWD_SCORES = {
   high: 82,
 };
 
+// RAPTOR & last-mile scoring constants
+export const RAPTOR_DEFAULTS = {
+  nearbyRadiusM: 800,
+  footpathRadiusM: 300,
+  lastMileWalkMaxM: 1000,
+  walkSpeedKmh: 4.8,
+  detourFactor: 1.3,
+  minTransferBusMin: 3,
+  minTransferMetroMin: 5,
+  maxFirstWaitMin: 45,
+  maxRounds: 4,
+  autoBaseInr: 30,
+  autoPerKmInr: 15,
+  taxiBaseInr: 50,
+  taxiPerKmInr: 20,
+};
+
+export const VALUE_OF_TIME_PROFILES = {
+  fastest: { tag: "fastest", valueOfTime: 5.0, walkPenaltyPerM: 0 },
+  cheapest: { tag: "cheapest", valueOfTime: 0.5, walkPenaltyPerM: 0 },
+  "least-walking": { tag: "least-walking", valueOfTime: 2.0, walkPenaltyPerM: 0.05 },
+  least_walking: { tag: "least-walking", valueOfTime: 2.0, walkPenaltyPerM: 0.05 },
+};
+
 export function getEdgeTravelMinutes(edge, observedCrowd = "medium") {
   const baseMinutes = Number(edge.minutes ?? edge.travelMinutes ?? 5);
   if (edge.mode === "bus") {
@@ -60,24 +84,17 @@ export function getEdgeFare(edge) {
   return Math.min(45, Math.max(10, Math.round(8 + mins * 1.2)));
 }
 
-/**
- * Compute Dijkstra edge cost for a given preference and transfer state.
- */
 export function computeTransitionCost({ edge, previousLine, preference, observedCrowd }) {
   const minutes = getEdgeTravelMinutes(edge, observedCrowd);
   const fare = getEdgeFare(edge);
   const isTransfer = Boolean(previousLine && previousLine !== edge.line && edge.mode !== "walk");
 
   if (preference === "cheapest") {
-    // Primary weight on fare, tie-break on minutes + tiny transfer penalty
     return fare * 100 + minutes + (isTransfer ? 2 : 0);
   }
-
   if (preference === "least_walking") {
     const walkPenalty = edge.mode === "walk" ? minutes * 6 : minutes;
     return walkPenalty + (isTransfer ? 5 : 0);
   }
-
-  // "fastest": minutes + 4 per transfer
   return minutes + (isTransfer ? 4 : 0);
 }

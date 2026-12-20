@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import AuthScreen from "./components/Auth/AuthScreen.jsx";
 import AlertsPanel from "./components/Alerts/AlertsPanel.jsx";
 import CarpoolPanel from "./components/Carpool/CarpoolPanel.jsx";
@@ -7,13 +7,13 @@ import TopBar from "./components/Layout/TopBar.jsx";
 import PlannerPanel from "./components/Planner/PlannerPanel.jsx";
 import RoutesPanel from "./components/Planner/RoutesPanel.jsx";
 import SavedRoutesPanel from "./components/SavedRoutes/SavedRoutesPanel.jsx";
+import { fetchLiveAlerts } from "./api/client.js";
 import { cityConfigs } from "./data/cities/index.js";
 import { useCarpool } from "./hooks/useCarpool.js";
 import { useSavedRoutes } from "./hooks/useSavedRoutes.js";
 import { useSession } from "./hooks/useSession.js";
 import { useStoredState } from "./hooks/useStoredState.js";
 import {
-  planTransitJourney,
   resolveTransitLocation,
   resolveTransitLocationFromCoordinates,
   reverseGeocodeCoordinates,
@@ -37,6 +37,17 @@ export default function App() {
     bangalore: { bus: null, metro: null },
     ahmedabad: { bus: null, metro: null },
   });
+  const [liveAlertsState, setLiveAlertsState] = useState({
+    alerts: [],
+    source: "loading",
+    updatedAt: null,
+    loading: false,
+  });
+  const [workerReadyByCity, setWorkerReadyByCity] = useState({});
+
+  const workerRef = useRef(null);
+  const pendingReqRef = useRef(new Map());
+  const nextReqIdRef = useRef(1);
 
   const city = useMemo(() => cityConfigs[cityId] ?? cityConfigs.ahmedabad, [cityId]);
 
@@ -44,10 +55,10 @@ export default function App() {
   const [destinationInput, setDestinationInput] = useState(city.defaultDestination);
   const [departureMode, setDepartureMode] = useState("now");
   const [customTime, setCustomTime] = useState("09:00");
-  const [preference, setPreference] = useState("fastest");
+  const [selectedTag, setSelectedTag] = useState("fastest");
   const [planning, setPlanning] = useState(false);
   const [planError, setPlanError] = useState("");
-  const [alternativePlans, setAlternativePlans] = useState(null);
+  const [raptorPlanResult, setRaptorPlanResult] = useState(null);
   const [savingRoute, setSavingRoute] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState("");
   const [locating, setLocating] = useState(false);
@@ -56,8 +67,72 @@ export default function App() {
   const [droppedOrigin, setDroppedOrigin] = useState(null);
   const [droppedDestination, setDroppedDestination] = useState(null);
 
+  const loadAlerts = useCallback(
+    async (refresh = false) => {
+      if (!user) return;
+      setLiveAlertsState((prev) => ({ ...prev, loading: true }));
+      try {
+        const data = await fetchLiveAlerts(city.id, refresh);
+        setLiveAlertsState({
+          alerts: data.alerts?.length ? data.alerts : (city.alerts ?? []),
+          source: data.alerts?.length ? data.source : "fallback",
+          updatedAt: data.updatedAt ?? null,
+          loading: false,
+        });
+      } catch {
+        setLiveAlertsState({
+          alerts: city.alerts ?? [],
+          source: "fallback",
+          updatedAt: null,
+          loading: false,
+        });
+      }
+    },
+    [user, city.id, city.alerts],
+  );
+
+  useEffect(() => {
+    loadAlerts(false);
+  }, [loadAlerts]);
+
   const carpool = useCarpool(city.id, Boolean(user));
   const savedRoutes = useSavedRoutes(city.id, Boolean(user));
+
+  // Initialize RAPTOR Web Worker
+  useEffect(() => {
+    const worker = new Worker(new URL("./lib/planner/raptor.worker.js", import.meta.url), {
+      type: "module",
+    });
+    worker.onmessage = (event) => {
+      const { id, ok, result, error, stopCount } = event.data ?? {};
+      const resolver = pendingReqRef.current.get(id);
+      if (resolver) {
+        pendingReqRef.current.delete(id);
+        if (ok) resolver.resolve({ result, stopCount });
+        else resolver.reject(new Error(error || "Worker error"));
+      }
+    };
+    workerRef.current = worker;
+    const pendingMap = pendingReqRef.current;
+    return () => {
+      worker.terminate();
+      workerRef.current = null;
+      pendingMap.clear();
+    };
+  }, []);
+
+  const callWorker = useCallback((type, payload) => {
+    return new Promise((resolve, reject) => {
+      if (!workerRef.current) {
+        reject(new Error("Routing worker not ready."));
+        return;
+      }
+      const id = nextReqIdRef.current;
+      nextReqIdRef.current += 1;
+      pendingReqRef.current.set(id, { resolve, reject });
+      workerRef.current.postMessage({ id, type, payload });
+    });
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", themeMode);
@@ -77,7 +152,7 @@ export default function App() {
   useEffect(() => {
     setOriginInput(city.defaultOrigin);
     setDestinationInput(city.defaultDestination);
-    setAlternativePlans(null);
+    setRaptorPlanResult(null);
     setPlanError("");
     setSaveFeedback("");
     setSelectedCarpoolId(null);
@@ -86,40 +161,61 @@ export default function App() {
     setDroppedDestination(null);
   }, [city]);
 
+  // Load GTFS JSONs for active city and index them inside the Web Worker
   useEffect(() => {
     const current = gtfsByCity[city.id];
-    if (current?.bus) return;
+    if (current?.bus && workerReadyByCity[city.id]) return;
     let active = true;
-    const urls =
-      city.id === "bangalore"
-        ? ["/data/bmtc-gtfs.json", "/data/bmrcl-gtfs.json"]
-        : ["/data/ahmedabad-gtfs.json", "/data/ahmedabad-metro-gtfs.json"];
 
-    Promise.all(
-      urls.map((url) =>
-        fetch(url)
-          .then((res) => (res.ok ? res.json() : null))
-          .catch(() => null),
-      ),
-    ).then(([bus, metro]) => {
-      if (active) {
-        setGtfsByCity((prev) => ({
-          ...prev,
-          [city.id]: { bus, metro },
-        }));
+    const loadAndIndex = async () => {
+      let bus = current?.bus;
+      let metro = current?.metro;
+      if (!bus) {
+        const urls =
+          city.id === "bangalore"
+            ? ["/data/bmtc-gtfs.json", "/data/bmrcl-gtfs.json"]
+            : ["/data/ahmedabad-gtfs.json", "/data/ahmedabad-metro-gtfs.json"];
+
+        const [busData, metroData] = await Promise.all(
+          urls.map((url) =>
+            fetch(url)
+              .then((res) => (res.ok ? res.json() : null))
+              .catch(() => null),
+          ),
+        );
+        bus = busData;
+        metro = metroData;
+        if (active) {
+          setGtfsByCity((prev) => ({ ...prev, [city.id]: { bus, metro } }));
+        }
       }
-    });
 
+      if (active && (bus || metro) && !workerReadyByCity[city.id]) {
+        try {
+          await callWorker("LOAD_CITY", {
+            cityId: city.id,
+            feeds: [metro, bus].filter(Boolean),
+          });
+          if (active) {
+            setWorkerReadyByCity((prev) => ({ ...prev, [city.id]: true }));
+          }
+        } catch {
+          // Worker load error handled on plan
+        }
+      }
+    };
+
+    loadAndIndex();
     return () => {
       active = false;
     };
-  }, [city.id, gtfsByCity]);
+  }, [city.id, gtfsByCity, workerReadyByCity, callWorker]);
 
   const runPlan = useCallback(
     async ({
       originText = originInput,
       destinationText = destinationInput,
-      pref = preference,
+      pref = selectedTag,
       depMode = departureMode,
       depTime = customTime,
     } = {}) => {
@@ -168,6 +264,19 @@ export default function App() {
           return null;
         }
 
+        const originPoint = {
+          id: origRes.matchedNode.id,
+          name: origRes.input || origRes.matchedNode.name,
+          lat: origRes.coordinates?.lat ?? origRes.matchedNode.lat,
+          lng: origRes.coordinates?.lng ?? origRes.matchedNode.lng,
+        };
+        const destPoint = {
+          id: destRes.matchedNode.id,
+          name: destRes.input || destRes.matchedNode.name,
+          lat: destRes.coordinates?.lat ?? destRes.matchedNode.lat,
+          lng: destRes.coordinates?.lng ?? destRes.matchedNode.lng,
+        };
+
         const departureAt = new Date();
         if (depMode === "custom" && depTime) {
           const [h, m] = depTime.split(":").map(Number);
@@ -176,49 +285,42 @@ export default function App() {
           }
         }
 
-        const buildForPref = (p) =>
-          planTransitJourney({
-            originId: origRes.matchedNode.id,
-            destinationId: destRes.matchedNode.id,
-            nodes: city.nodes,
-            edges: city.edges,
-            alerts: city.alerts,
-            preference: p,
-            observedCrowd: "medium",
-            departureAt,
-            preWalkMinutes: origRes.walkingMinutes ?? 0,
-            preWalkLabel: origRes.matchType !== "exact" ? origRes.input : null,
-            postWalkMinutes: destRes.walkingMinutes ?? 0,
-            postWalkLabel: destRes.matchType !== "exact" ? destRes.input : null,
-          });
+        const { result } = await callWorker("PLAN", {
+          cityId: city.id,
+          origin: originPoint,
+          destination: destPoint,
+          departureAtIso: departureAt.toISOString(),
+        });
 
-        const plans = {
-          fastest: buildForPref("fastest"),
-          cheapest: buildForPref("cheapest"),
-          least_walking: buildForPref("least_walking"),
+        const enriched = {
+          ...result,
+          originPoint,
+          destPoint,
         };
+        setRaptorPlanResult(enriched);
 
-        setAlternativePlans(plans);
-        const primaryPlan = plans[pref] ?? plans.fastest;
-
-        if (primaryPlan) {
+        const chosen =
+          result.journeys.find((j) => j.tag === pref) ?? result.journeys[0] ?? result.directAuto;
+        if (chosen) {
+          setSelectedTag(chosen.tag);
           setCachedRoutesByCity((prev) => ({
             ...prev,
             [city.id]: {
-              originId: primaryPlan.origin.id,
-              destinationId: primaryPlan.destination.id,
-              preference: primaryPlan.preference,
-              observedCrowd: primaryPlan.observedCrowd,
-              totalMinutes: primaryPlan.totalMinutes,
-              totalFare: primaryPlan.totalFare,
-              safetyScore: primaryPlan.safetyScore,
-              crowdLevel: primaryPlan.crowdLevel,
-              summary: primaryPlan.summary,
+              originId: originPoint.id,
+              destinationId: destPoint.id,
+              preference: chosen.tag === "least-walking" ? "least_walking" : chosen.tag,
+              observedCrowd: "medium",
+              totalMinutes: chosen.totalMin,
+              totalFare: chosen.totalFare,
+              summary: `${originPoint.name} → ${destPoint.name}: ${chosen.totalMin} min • ₹${chosen.totalFare}`,
               cachedAt: new Date().toISOString(),
             },
           }));
         }
-        return primaryPlan;
+        return enriched;
+      } catch (err) {
+        setPlanError(err?.message || "Unable to calculate route right now.");
+        return null;
       } finally {
         setPlanning(false);
       }
@@ -227,11 +329,12 @@ export default function App() {
       city,
       originInput,
       destinationInput,
-      preference,
+      selectedTag,
       departureMode,
       customTime,
       droppedOrigin,
       droppedDestination,
+      callWorker,
       setCachedRoutesByCity,
     ],
   );
@@ -300,12 +403,13 @@ export default function App() {
     await savedRoutes.useRoute(route.id);
     setOriginInput(route.originId);
     setDestinationInput(route.destinationId);
-    setPreference(route.preference);
+    const tag = route.preference === "least_walking" ? "least-walking" : route.preference;
+    setSelectedTag(tag);
     setActiveTab("plan");
     await runPlan({
       originText: route.originId,
       destinationText: route.destinationId,
-      pref: route.preference,
+      pref: tag,
     });
   };
 
@@ -335,16 +439,21 @@ export default function App() {
     );
   }
 
-  const activePlan = alternativePlans?.[preference] ?? null;
   const activeGtfs = gtfsByCity[city.id] ?? { bus: null, metro: null };
   const cachedSnapshot = cachedRoutesByCity?.[city.id] ?? null;
+
+  const allOptions = raptorPlanResult
+    ? [...(raptorPlanResult.journeys ?? []), raptorPlanResult.directAuto].filter(Boolean)
+    : [];
+  const selectedJourney = allOptions.find((j) => j.tag === selectedTag) ?? allOptions[0] ?? null;
+
   const isCurrentRouteSaved = Boolean(
-    activePlan &&
+    raptorPlanResult?.originPoint &&
+    raptorPlanResult?.destPoint &&
     savedRoutes.routes.some(
       (r) =>
-        r.originId === activePlan.origin.id &&
-        r.destinationId === activePlan.destination.id &&
-        r.preference === activePlan.preference,
+        r.originId === raptorPlanResult.originPoint.id &&
+        r.destinationId === raptorPlanResult.destPoint.id,
     ),
   );
 
@@ -376,8 +485,8 @@ export default function App() {
             customTime={customTime}
             onChangeDepartureMode={setDepartureMode}
             onChangeCustomTime={setCustomTime}
-            preference={preference}
-            onChangePreference={setPreference}
+            selectedTag={selectedTag}
+            onSelectTag={setSelectedTag}
             onPlanRoute={() => runPlan()}
             onUseLiveLocation={handleUseLiveLocation}
             locating={locating}
@@ -386,9 +495,10 @@ export default function App() {
               setActiveTab("map");
             }}
             planning={planning}
+            indexReady={Boolean(workerReadyByCity[city.id])}
             planError={planError}
-            alternativePlans={alternativePlans}
-            journeyPlan={activePlan}
+            raptorResult={raptorPlanResult}
+            selectedJourney={selectedJourney}
             cachedSnapshot={cachedSnapshot}
             onSaveRoute={handleSaveRoute}
             savingRoute={savingRoute}
@@ -408,7 +518,7 @@ export default function App() {
               cityId={city.id}
               nodes={city.nodes}
               edges={city.edges}
-              routeNodeIds={activePlan?.routeNodeIds ?? []}
+              selectedJourney={selectedJourney}
               bounds={city.bounds}
               carpoolRequests={carpool.requests}
               selectedCarpoolId={selectedCarpoolId}
@@ -425,12 +535,12 @@ export default function App() {
               onMapPick={handleMapPick}
               onSetOriginFromStop={(stop) => {
                 setOriginInput(stop.name);
-                setDroppedOrigin(null);
+                setDroppedOrigin({ lat: stop.lat, lng: stop.lng, label: stop.name });
                 setActiveTab("plan");
               }}
               onSetDestinationFromStop={(stop) => {
                 setDestinationInput(stop.name);
-                setDroppedDestination(null);
+                setDroppedDestination({ lat: stop.lat, lng: stop.lng, label: stop.name });
                 setActiveTab("plan");
               }}
               onOpenAboutData={() => setAboutOpen(true)}
@@ -444,10 +554,15 @@ export default function App() {
         {activeTab === "alerts" ? (
           <AlertsPanel
             city={city}
+            alerts={liveAlertsState.alerts}
+            source={liveAlertsState.source}
+            updatedAt={liveAlertsState.updatedAt}
+            loading={liveAlertsState.loading}
+            onRefresh={() => loadAlerts(true)}
             followedLines={followedLines}
             onToggleFollowLine={handleToggleFollowLine}
             onPlanAround={() => {
-              setPreference("least_walking");
+              setSelectedTag("least-walking");
               setActiveTab("plan");
             }}
           />
@@ -481,7 +596,7 @@ export default function App() {
             loading={carpool.loading}
             error={carpool.error}
             busyId={carpool.busyId}
-            journeyPlan={activePlan}
+            journeyPlan={null}
             onCreateRide={carpool.createRide}
             onJoinRide={carpool.joinRide}
             onLeaveRide={carpool.leaveRide}
@@ -497,7 +612,7 @@ export default function App() {
       <TabNav
         activeTab={activeTab}
         onChangeTab={setActiveTab}
-        alertCount={city.alerts?.length ?? 0}
+        alertCount={liveAlertsState.alerts.length}
       />
 
       {aboutOpen ? (

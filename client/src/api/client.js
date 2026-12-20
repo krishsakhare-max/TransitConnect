@@ -263,3 +263,13 @@ export async function deleteSavedRoute(cityId, routeId) {
   });
   return data.routes;
 }
+
+/**
+ * @param {string} cityId
+ * @param {boolean} [refresh]
+ * @returns {Promise<{ alerts: any[], source: string, updatedAt: string }>}
+ */
+export async function fetchLiveAlerts(cityId, refresh = false) {
+  const query = refresh ? "?refresh=1" : "";
+  return requestJson(`/api/alerts/${cityId}${query}`);
+}

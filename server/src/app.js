@@ -11,6 +11,7 @@ import pino from "pino";
 import pinoHttp from "pino-http";
 import { createRequireAuth } from "./auth.js";
 import { AppError, formatError } from "./errors.js";
+import { createAlertsRouter } from "./routes/alerts.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createCarpoolRouter } from "./routes/carpool.js";
 import { createSavedRoutesRouter } from "./routes/savedRoutes.js";
@@ -179,6 +180,7 @@ export function createApp(pool, config, options = {}) {
 
   const requireAuth = createRequireAuth(pool, config);
   app.use("/api/auth", createAuthRouter(pool, config, requireAuth));
+  app.use("/api/alerts", createAlertsRouter(requireAuth));
   app.use("/api/carpool", createCarpoolRouter(pool, requireAuth));
   app.use("/api/saved-routes", createSavedRoutesRouter(pool, requireAuth));
 

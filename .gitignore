@@ -1,6 +1,8 @@
 node_modules
 dist
 client/dist
+client/public/data/*.json
+public/*-gtfs/
 .vercel
 .env
 .env.local

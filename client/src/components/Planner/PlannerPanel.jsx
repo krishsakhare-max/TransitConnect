@@ -1,16 +1,20 @@
 import { useState } from "react";
-import {
-  PREFERENCE_OPTIONS,
-  formatClock,
-  formatCurrency,
-  formatMinutes,
-  getCrowdLevelLabel,
-} from "../../lib/planner/index.js";
+import { formatCurrency, formatMinutes } from "../../lib/planner/index.js";
 
 const MODE_ICON = {
   metro: "🚇",
+  brts: "🚌",
   bus: "🚌",
   walk: "🚶",
+  auto: "🛺",
+  taxi: "🚕",
+};
+
+const TAG_LABELS = {
+  fastest: "Fastest",
+  cheapest: "Cheapest",
+  "least-walking": "Least walking",
+  auto: "Direct Auto",
 };
 
 export default function PlannerPanel({
@@ -24,16 +28,16 @@ export default function PlannerPanel({
   customTime,
   onChangeDepartureMode,
   onChangeCustomTime,
-  preference,
-  onChangePreference,
+  onSelectTag,
   onPlanRoute,
   onUseLiveLocation,
   locating,
   onPickOnMap,
   planning,
+  indexReady,
   planError,
-  alternativePlans,
-  journeyPlan,
+  raptorResult,
+  selectedJourney,
   cachedSnapshot,
   onSaveRoute,
   savingRoute,
@@ -41,17 +45,18 @@ export default function PlannerPanel({
   saveFeedback,
   onPreviewDaytime,
 }) {
-  const [showTimePicker, setShowTimePicker] = useState(false);
-  const [showOptions, setShowOptions] = useState(false);
   const [expandedLegs, setExpandedLegs] = useState({});
 
-  const toggleDetails = (legId) => {
-    setExpandedLegs((prev) => ({ ...prev, [legId]: !prev[legId] }));
+  const toggleDetails = (legKey) => {
+    setExpandedLegs((prev) => ({ ...prev, [legKey]: !prev[legKey] }));
   };
 
-  const activePlan = alternativePlans?.[preference] ?? journeyPlan;
-  const firstSegment = activePlan?.segments?.[0];
-  const lastSegment = activePlan?.segments?.[activePlan.segments.length - 1];
+  const warnings = selectedJourney?.warnings?.length
+    ? selectedJourney.warnings
+    : (raptorResult?.warnings ?? []);
+  const options = raptorResult
+    ? [...(raptorResult.journeys ?? []), raptorResult.directAuto].filter(Boolean)
+    : [];
 
   return (
     <section className="plan-screen" aria-label="Plan a trip">
@@ -147,67 +152,22 @@ export default function PlannerPanel({
             <button
               type="button"
               className="compact-chip"
-              aria-expanded={showTimePicker}
-              onClick={() => setShowTimePicker((prev) => !prev)}
+              onClick={() => onChangeDepartureMode(departureMode === "now" ? "custom" : "now")}
             >
               🕒 {departureMode === "now" ? "Leave now" : customTime} ▾
             </button>
-
-            <button
-              type="button"
-              className="compact-chip"
-              aria-expanded={showOptions}
-              onClick={() => setShowOptions((prev) => !prev)}
-            >
-              ⚙ {PREFERENCE_OPTIONS.find((p) => p.id === preference)?.label ?? "Fastest"} ▾
-            </button>
+            {departureMode === "custom" ? (
+              <input
+                type="time"
+                aria-label="Departure time"
+                value={customTime}
+                onChange={(event) => onChangeCustomTime(event.target.value)}
+              />
+            ) : null}
           </div>
 
-          {showTimePicker ? (
-            <div className="disclosure-box">
-              <div className="pill-row">
-                <button
-                  type="button"
-                  className={departureMode === "now" ? "pill-chip active" : "pill-chip"}
-                  onClick={() => {
-                    onChangeDepartureMode("now");
-                    setShowTimePicker(false);
-                  }}
-                >
-                  Leave now
-                </button>
-                <input
-                  type="time"
-                  aria-label="Departure time"
-                  value={customTime}
-                  onChange={(event) => {
-                    onChangeDepartureMode("custom");
-                    onChangeCustomTime(event.target.value);
-                  }}
-                />
-              </div>
-            </div>
-          ) : null}
-
-          {showOptions ? (
-            <div className="disclosure-box" role="group" aria-label="Route preference">
-              <div className="segmented-control">
-                {PREFERENCE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    className={preference === opt.id ? "segment-btn active" : "segment-btn"}
-                    onClick={() => onChangePreference(opt.id)}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          <button type="submit" className="primary-cta" disabled={planning}>
-            {planning ? "Finding route..." : "Find route"}
+          <button type="submit" className="primary-cta" disabled={planning || !indexReady}>
+            {!indexReady ? "Loading timetable..." : planning ? "Finding routes..." : "Find route"}
           </button>
         </form>
 
@@ -218,49 +178,48 @@ export default function PlannerPanel({
         ) : null}
       </div>
 
-      {activePlan ? (
+      {raptorResult && selectedJourney ? (
         <div className="results-stack" aria-live="polite">
-          {activePlan.hasAfterHoursWait && activePlan.nextServiceInfo ? (
+          {warnings.length > 0 ? (
             <div className="inline-alert warning" role="note">
-              <div className="alert-headline">
-                Service closed until {formatClock(activePlan.nextServiceInfo.departAt)}
-              </div>
-              <div className="alert-actions">
-                <span className="pill-chip static">
-                  🛺 Auto ~
-                  {formatCurrency(activePlan.nextServiceInfo.nightFallback.autoEstimatedCost)}
-                </span>
-                <span className="pill-chip static">
-                  🚕 Taxi ~{formatCurrency(activePlan.nextServiceInfo.nightFallback.estimatedCost)}
-                </span>
-                {onPreviewDaytime ? (
-                  <button type="button" className="ghost-btn" onClick={onPreviewDaytime}>
-                    Preview 9:00 am
-                  </button>
-                ) : null}
-              </div>
+              <div className="alert-headline">{warnings.join(" • ")}</div>
+              {raptorResult.directAuto ? (
+                <div className="alert-actions">
+                  <span className="pill-chip static">
+                    🛺 Auto ~{formatCurrency(raptorResult.directAuto.totalFare)} (
+                    {raptorResult.directAuto.totalMin}m)
+                  </span>
+                  <span className="pill-chip static">
+                    🚕 Taxi ~{formatCurrency(raptorResult.directAuto.taxiFare)} (
+                    {raptorResult.directAuto.taxiMin}m)
+                  </span>
+                  {onPreviewDaytime ? (
+                    <button type="button" className="ghost-btn" onClick={onPreviewDaytime}>
+                      Preview 9:00 am
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
-          {alternativePlans ? (
-            <div className="alternatives-strip" role="tablist" aria-label="Route alternatives">
-              {PREFERENCE_OPTIONS.map((opt) => {
-                const alt = alternativePlans[opt.id];
-                if (!alt) return null;
-                const selected = preference === opt.id;
+          {options.length > 0 ? (
+            <div className="alternatives-strip" role="tablist" aria-label="Route options">
+              {options.map((opt) => {
+                const isSelected = selectedJourney.tag === opt.tag;
                 return (
                   <button
-                    key={opt.id}
+                    key={opt.tag}
                     type="button"
                     role="tab"
-                    aria-selected={selected}
-                    className={selected ? "alt-card active" : "alt-card"}
-                    onClick={() => onChangePreference(opt.id)}
+                    aria-selected={isSelected}
+                    className={isSelected ? "alt-card active" : "alt-card"}
+                    onClick={() => onSelectTag(opt.tag)}
                   >
-                    <span className="caption">{opt.label}</span>
-                    <strong>{formatMinutes(alt.totalMinutes)}</strong>
+                    <span className="caption">{TAG_LABELS[opt.tag] ?? opt.tag}</span>
+                    <strong>{formatMinutes(opt.totalMin)}</strong>
                     <span className="caption">
-                      {formatCurrency(alt.totalFare)} • {alt.transferCount} xfer
+                      {formatCurrency(opt.totalFare)} • {opt.transfers} xfer • {opt.arriveTime}
                     </span>
                   </button>
                 );
@@ -272,31 +231,19 @@ export default function PlannerPanel({
             <div className="results-header">
               <div>
                 <div className="results-time-range">
-                  {firstSegment && lastSegment
-                    ? `${formatClock(firstSegment.departAt)} → ${formatClock(lastSegment.arriveAt)}`
-                    : activePlan.summary}
+                  {selectedJourney.departTime} → {selectedJourney.arriveTime}
                 </div>
                 <div className="caption muted">
-                  {formatMinutes(activePlan.totalMinutes)} • {formatCurrency(activePlan.totalFare)}{" "}
-                  • {activePlan.transferCount} transfer{activePlan.transferCount === 1 ? "" : "s"}
+                  {formatMinutes(selectedJourney.totalMin)} •{" "}
+                  {formatCurrency(selectedJourney.totalFare)} • {selectedJourney.transfers} transfer
+                  {selectedJourney.transfers === 1 ? "" : "s"}
+                  {selectedJourney.walkMeters > 0
+                    ? ` • ${Math.round(selectedJourney.walkMeters)} m walk`
+                    : ""}
                 </div>
               </div>
 
-              <div className="results-header-icons">
-                <span
-                  className="meta-icon"
-                  title={`Safety score: ${activePlan.safetyScore}/100`}
-                  aria-label={`Safety score ${activePlan.safetyScore} out of 100`}
-                >
-                  🛡️ {activePlan.safetyScore}
-                </span>
-                <span
-                  className="meta-icon"
-                  title={getCrowdLevelLabel(activePlan.crowdLevel)}
-                  aria-label={getCrowdLevelLabel(activePlan.crowdLevel)}
-                >
-                  👥
-                </span>
+              {raptorResult.originPoint && raptorResult.destPoint ? (
                 <button
                   type="button"
                   className={isSaved ? "icon-btn active" : "icon-btn"}
@@ -305,17 +252,22 @@ export default function PlannerPanel({
                   title={saveFeedback || "Save route"}
                   onClick={() =>
                     onSaveRoute({
-                      label: `${activePlan.origin.name} → ${activePlan.destination.name}`,
-                      originId: activePlan.origin.id,
-                      destinationId: activePlan.destination.id,
-                      preference: activePlan.preference,
-                      observedCrowd: activePlan.observedCrowd,
+                      label: `${raptorResult.originPoint.name} → ${raptorResult.destPoint.name}`,
+                      originId: raptorResult.originPoint.id,
+                      destinationId: raptorResult.destPoint.id,
+                      preference:
+                        selectedJourney.tag === "least-walking"
+                          ? "least_walking"
+                          : selectedJourney.tag === "auto"
+                            ? "fastest"
+                            : selectedJourney.tag,
+                      observedCrowd: "medium",
                     })
                   }
                 >
                   {isSaved ? "★" : "☆"}
                 </button>
-              </div>
+              ) : null}
             </div>
 
             {saveFeedback ? (
@@ -324,95 +276,82 @@ export default function PlannerPanel({
               </p>
             ) : null}
 
-            {activePlan.cabFallback ? (
-              <div className="inline-alert warning">
-                <strong>No direct transit path</strong>
-                <div className="alert-actions">
-                  <span className="pill-chip static">
-                    🛺 Auto ~{formatCurrency(activePlan.cabFallback.autoEstimatedCost)}
-                  </span>
-                  <span className="pill-chip static">
-                    🚕 Taxi ~{formatCurrency(activePlan.cabFallback.estimatedCost)} (
-                    {activePlan.cabFallback.etaMinutes} min)
-                  </span>
-                </div>
-                {activePlan.cabFallback.nearestToOrigin?.length > 0 ? (
-                  <p className="caption">
-                    Nearest to {activePlan.origin.name}:{" "}
-                    {activePlan.cabFallback.nearestToOrigin
-                      .map((s) => `${s.name} (${s.distanceKm} km)`)
-                      .join(", ")}
-                  </p>
-                ) : null}
-              </div>
-            ) : (
-              <ol className="timeline-list">
-                {activePlan.segments.map((seg) => {
-                  const isOpen = Boolean(expandedLegs[seg.id]);
-                  const hasDetails =
-                    seg.waitMinutes > 0 ||
-                    (seg.intermediateStops?.length ?? 0) > 0 ||
-                    seg.stopCount > 1;
-                  return (
-                    <li key={seg.id} className="timeline-item">
-                      <span className={`mode-dot ${seg.mode}`} aria-hidden="true">
-                        {MODE_ICON[seg.mode] ?? "•"}
-                      </span>
-                      <div className="timeline-body">
-                        <div className="timeline-main-row">
-                          <div>
-                            <strong>{seg.line}</strong>{" "}
-                            <span className="muted">
-                              {seg.from} → {seg.to}
-                            </span>
-                          </div>
-                          <span className="caption">
-                            {formatClock(seg.departAt)} – {formatClock(seg.arriveAt)}
+            <ol className="timeline-list">
+              {selectedJourney.legs.map((leg, idx) => {
+                const legKey = `${leg.mode}-${leg.routeName}-${idx}`;
+                const isOpen = Boolean(expandedLegs[legKey]);
+                const prevTransit = selectedJourney.legs
+                  .slice(0, idx)
+                  .reverse()
+                  .find((l) => l.mode === "metro" || l.mode === "brts" || l.mode === "bus");
+                const isTransit = leg.mode === "metro" || leg.mode === "brts" || leg.mode === "bus";
+                const isTransfer = Boolean(isTransit && prevTransit);
+                const hasDetails = leg.stopsCount > 0 || (leg.intermediateStops?.length ?? 0) > 0;
+
+                return (
+                  <li key={legKey} className="timeline-item">
+                    <span className={`mode-dot ${leg.mode}`} aria-hidden="true">
+                      {MODE_ICON[leg.mode] ?? "•"}
+                    </span>
+                    <div className="timeline-body">
+                      {isTransfer ? (
+                        <div className="caption accent-text">
+                          🔄 Switch to {leg.routeName} at {leg.from}
+                        </div>
+                      ) : null}
+
+                      <div className="timeline-main-row">
+                        <div>
+                          <strong>{leg.routeName}</strong>{" "}
+                          {leg.headsign ? (
+                            <span className="caption muted">({leg.headsign})</span>
+                          ) : null}{" "}
+                          <span className="muted">
+                            {leg.from} → {leg.to}
                           </span>
                         </div>
+                        <span className="caption">
+                          {leg.departTime} – {leg.arriveTime}
+                        </span>
+                      </div>
 
-                        {hasDetails ? (
+                      <div className="caption muted">
+                        {leg.durationMin} min
+                        {leg.stopsCount > 0
+                          ? ` • ${leg.stopsCount} stop${leg.stopsCount === 1 ? "" : "s"}`
+                          : ""}
+                        {leg.distanceM > 0 && (leg.mode === "walk" || leg.mode === "auto")
+                          ? ` • ${(leg.distanceM / 1000).toFixed(1)} km`
+                          : ""}
+                        {leg.fare > 0 ? ` • ${formatCurrency(leg.fare)}` : ""}
+                      </div>
+
+                      {hasDetails ? (
+                        <>
                           <button
                             type="button"
                             className="details-toggle"
-                            onClick={() => toggleDetails(seg.id)}
+                            onClick={() => toggleDetails(legKey)}
                             aria-expanded={isOpen}
                           >
-                            {isOpen ? "Hide details ▴" : "Details ▾"}
+                            {isOpen
+                              ? "Hide stops ▴"
+                              : `Stops (${leg.intermediateStops?.length ?? leg.stopsCount}) ▾`}
                           </button>
-                        ) : null}
-
-                        {isOpen ? (
-                          <div className="timeline-details caption muted">
-                            {seg.minutes} min
-                            {seg.waitMinutes > 0 ? ` • Wait ${formatMinutes(seg.waitMinutes)}` : ""}
-                            {seg.mode !== "walk"
-                              ? ` • ${seg.stopCount} stop${seg.stopCount === 1 ? "" : "s"} • ${formatCurrency(seg.fare)}`
-                              : ""}
-                            {seg.intermediateStops?.length > 0 ? (
-                              <div>Via: {seg.intermediateStops.join(" → ")}</div>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-
-            {activePlan.lastMileSuggestions?.length > 0 ? (
-              <div className="last-mile-strip">
-                <span className="caption muted">Last mile:</span>
-                {activePlan.lastMileSuggestions.map((item) => (
-                  <span key={item.mode} className="pill-chip static">
-                    {item.mode === "walk" ? "🚶" : item.mode === "auto" ? "🛺" : "🚲"}{" "}
-                    {item.etaMinutes}m{" "}
-                    {item.estimatedCost > 0 ? `~${formatCurrency(item.estimatedCost)}` : "Free"}
-                  </span>
-                ))}
-              </div>
-            ) : null}
+                          {isOpen ? (
+                            <div className="timeline-details caption muted">
+                              {leg.intermediateStops?.length > 0
+                                ? `Via: ${leg.intermediateStops.join(" → ")}`
+                                : `${leg.from} → ${leg.to}`}
+                            </div>
+                          ) : null}
+                        </>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
           </div>
         </div>
       ) : cachedSnapshot ? (
