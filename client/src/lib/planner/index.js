@@ -24,9 +24,11 @@ export {
   planRaptorJourneys,
 } from "./raptor.js";
 export {
+  refineJourneysWithStreetDistances,
   resolveTransitLocation,
   resolveTransitLocationFromCoordinates,
   reverseGeocodeCoordinates,
+  searchNominatimPlaces,
 } from "./geocode.js";
 export { matchCarpoolRequests } from "./matching.js";
 

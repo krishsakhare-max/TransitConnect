@@ -150,9 +150,16 @@ async function streamCsv(filePath, onRow) {
   }
 }
 
-function classifyRouteMode(feedDefaultMode, routeShortName = "", routeLongName = "") {
+function classifyRouteMode(
+  feedDefaultMode,
+  routeShortName = "",
+  routeLongName = "",
+  agencyId = "",
+) {
   if (feedDefaultMode === "metro") return "metro";
-  if (/brts|janmarg/i.test(`${routeShortName} ${routeLongName}`)) return "brts";
+  if (agencyId === "AJL" || /brts|janmarg/i.test(`${routeShortName} ${routeLongName}`)) {
+    return "brts";
+  }
   return "bus";
 }
 
@@ -275,6 +282,7 @@ async function compileFeed(feed) {
       name: row.stop_name || row.stop_id,
       lat: Number(lat.toFixed(5)),
       lng: Number(lng.toFixed(5)),
+      zoneId: row.zone_id || null,
       areaId: stopToArea.get(row.stop_id) ?? null,
     });
   }
@@ -364,7 +372,12 @@ async function compileFeed(feed) {
         trip.trip_headsign ||
         rawStopLookup.get(orderedStopIds[orderedStopIds.length - 1])?.name ||
         "",
-      mode: classifyRouteMode(feed.defaultMode, route.route_short_name, route.route_long_name),
+      mode: classifyRouteMode(
+        feed.defaultMode,
+        route.route_short_name,
+        route.route_long_name,
+        route.agency_id,
+      ),
       stopIdStrings: orderedStopIds,
       shapeId: trip.shape_id || null,
       trips: [{ serviceIdx, firstDep: items[0].depMin, times }],
@@ -477,7 +490,7 @@ async function compileFeed(feed) {
       firstDeparture: formatClockTime(firstDep),
       lastDeparture: formatClockTime(lastDep),
       headwayMinutes,
-      estimatedFare: Math.min(50, Math.max(10, Math.round(stopIndices.length * 1.5))),
+      estimatedFare: Math.min(65, Math.max(13, Math.round(stopIndices.length * 1.5 * 1.3))),
       shape: pattern.shapeId ? (shapesById.get(pattern.shapeId) ?? null) : null,
       // Compact trips: [serviceIdx, ...times(arr0,dep0,arr1,dep1,...)]
       trips: pattern.trips.map((t) => [t.serviceIdx, ...t.times]),

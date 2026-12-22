@@ -14,6 +14,7 @@ import { useSavedRoutes } from "./hooks/useSavedRoutes.js";
 import { useSession } from "./hooks/useSession.js";
 import { useStoredState } from "./hooks/useStoredState.js";
 import {
+  refineJourneysWithStreetDistances,
   resolveTransitLocation,
   resolveTransitLocationFromCoordinates,
   reverseGeocodeCoordinates,
@@ -36,6 +37,10 @@ export default function App() {
   const [gtfsByCity, setGtfsByCity] = useState({
     bangalore: { bus: null, metro: null },
     ahmedabad: { bus: null, metro: null },
+  });
+  const [poisByCity, setPoisByCity] = useState({
+    bangalore: [],
+    ahmedabad: [],
   });
   const [liveAlertsState, setLiveAlertsState] = useState({
     alerts: [],
@@ -113,6 +118,7 @@ export default function App() {
       }
     };
     workerRef.current = worker;
+    setWorkerReadyByCity({});
     const pendingMap = pendingReqRef.current;
     return () => {
       worker.terminate();
@@ -161,6 +167,23 @@ export default function App() {
     setDroppedDestination(null);
   }, [city]);
 
+  // Separate effect to always ensure POIs are loaded even if GTFS was already cached
+  useEffect(() => {
+    if ((poisByCity[city.id] ?? []).length > 0) return;
+    let active = true;
+    fetch(`/data/${city.id}-pois.json`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && Array.isArray(data?.pois)) {
+          setPoisByCity((prev) => ({ ...prev, [city.id]: data.pois }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [city.id, poisByCity]);
+
   // Load GTFS JSONs for active city and index them inside the Web Worker
   useEffect(() => {
     const current = gtfsByCity[city.id];
@@ -173,10 +196,14 @@ export default function App() {
       if (!bus) {
         const urls =
           city.id === "bangalore"
-            ? ["/data/bmtc-gtfs.json", "/data/bmrcl-gtfs.json"]
-            : ["/data/ahmedabad-gtfs.json", "/data/ahmedabad-metro-gtfs.json"];
+            ? ["/data/bmtc-gtfs.json", "/data/bmrcl-gtfs.json", "/data/bangalore-pois.json"]
+            : [
+                "/data/ahmedabad-gtfs.json",
+                "/data/ahmedabad-metro-gtfs.json",
+                "/data/ahmedabad-pois.json",
+              ];
 
-        const [busData, metroData] = await Promise.all(
+        const [busData, metroData, poisData] = await Promise.all(
           urls.map((url) =>
             fetch(url)
               .then((res) => (res.ok ? res.json() : null))
@@ -187,6 +214,9 @@ export default function App() {
         metro = metroData;
         if (active) {
           setGtfsByCity((prev) => ({ ...prev, [city.id]: { bus, metro } }));
+          if (Array.isArray(poisData?.pois)) {
+            setPoisByCity((prev) => ({ ...prev, [city.id]: poisData.pois }));
+          }
         }
       }
 
@@ -224,6 +254,12 @@ export default function App() {
       setSaveFeedback("");
 
       try {
+        const gtfsStops = [
+          ...(gtfsByCity[city.id]?.metro?.stops ?? []),
+          ...(gtfsByCity[city.id]?.bus?.stops ?? []),
+          ...(poisByCity[city.id] ?? []),
+        ];
+
         const [origRes, destRes] = await Promise.all([
           droppedOrigin && originText === droppedOrigin.label
             ? Promise.resolve(
@@ -237,6 +273,7 @@ export default function App() {
             : resolveTransitLocation(originText, city.nodes, city.bounds, {
                 areas: city.areas,
                 places: city.places,
+                gtfsStops,
                 cityLabel: city.label,
               }),
           droppedDestination && destinationText === droppedDestination.label
@@ -251,6 +288,7 @@ export default function App() {
             : resolveTransitLocation(destinationText, city.nodes, city.bounds, {
                 areas: city.areas,
                 places: city.places,
+                gtfsStops,
                 cityLabel: city.label,
               }),
         ]);
@@ -285,12 +323,42 @@ export default function App() {
           }
         }
 
-        const { result } = await callWorker("PLAN", {
-          cityId: city.id,
-          origin: originPoint,
-          destination: destPoint,
-          departureAtIso: departureAt.toISOString(),
-        });
+        const ensureIndexAndPlan = async () => {
+          if (!workerReadyByCity[city.id]) {
+            const feeds = [gtfsByCity[city.id]?.metro, gtfsByCity[city.id]?.bus].filter(Boolean);
+            if (feeds.length > 0) {
+              await callWorker("LOAD_CITY", { cityId: city.id, feeds });
+              setWorkerReadyByCity((prev) => ({ ...prev, [city.id]: true }));
+            }
+          }
+
+          try {
+            return await callWorker("PLAN", {
+              cityId: city.id,
+              origin: originPoint,
+              destination: destPoint,
+              departureAtIso: departureAt.toISOString(),
+            });
+          } catch (planErr) {
+            if (String(planErr?.message || "").includes("not loaded")) {
+              const feeds = [gtfsByCity[city.id]?.metro, gtfsByCity[city.id]?.bus].filter(Boolean);
+              if (feeds.length > 0) {
+                await callWorker("LOAD_CITY", { cityId: city.id, feeds });
+                setWorkerReadyByCity((prev) => ({ ...prev, [city.id]: true }));
+                return await callWorker("PLAN", {
+                  cityId: city.id,
+                  origin: originPoint,
+                  destination: destPoint,
+                  departureAtIso: departureAt.toISOString(),
+                });
+              }
+            }
+            throw planErr;
+          }
+        };
+
+        const { result: rawResult } = await ensureIndexAndPlan();
+        const result = await refineJourneysWithStreetDistances(rawResult);
 
         const enriched = {
           ...result,
@@ -299,8 +367,15 @@ export default function App() {
         };
         setRaptorPlanResult(enriched);
 
+        const serviceClosedNow = (result.warnings ?? []).some((w) =>
+          w.startsWith("Service starts at"),
+        );
         const chosen =
-          result.journeys.find((j) => j.tag === pref) ?? result.journeys[0] ?? result.directAuto;
+          serviceClosedNow && result.directAuto
+            ? result.directAuto
+            : (result.journeys.find((j) => j.tag === pref) ??
+              result.journeys[0] ??
+              result.directAuto);
         if (chosen) {
           setSelectedTag(chosen.tag);
           setCachedRoutesByCity((prev) => ({
@@ -327,6 +402,8 @@ export default function App() {
     },
     [
       city,
+      gtfsByCity,
+      poisByCity,
       originInput,
       destinationInput,
       selectedTag,
@@ -334,6 +411,7 @@ export default function App() {
       customTime,
       droppedOrigin,
       droppedDestination,
+      workerReadyByCity,
       callWorker,
       setCachedRoutesByCity,
     ],
@@ -442,8 +520,13 @@ export default function App() {
   const activeGtfs = gtfsByCity[city.id] ?? { bus: null, metro: null };
   const cachedSnapshot = cachedRoutesByCity?.[city.id] ?? null;
 
+  const serviceClosedNow = (raptorPlanResult?.warnings ?? []).some(
+    (w) => w.startsWith("Service starts at") || w.startsWith("No transit"),
+  );
   const allOptions = raptorPlanResult
-    ? [...(raptorPlanResult.journeys ?? []), raptorPlanResult.directAuto].filter(Boolean)
+    ? serviceClosedNow
+      ? [raptorPlanResult.directAuto, raptorPlanResult.directTaxi].filter(Boolean)
+      : [...(raptorPlanResult.journeys ?? []), raptorPlanResult.directAuto].filter(Boolean)
     : [];
   const selectedJourney = allOptions.find((j) => j.tag === selectedTag) ?? allOptions[0] ?? null;
 
@@ -476,10 +559,14 @@ export default function App() {
         {activeTab === "plan" ? (
           <PlannerPanel
             city={city}
+            gtfsBundle={activeGtfs}
+            pois={poisByCity[city.id] ?? []}
             originInput={originInput}
             destinationInput={destinationInput}
             onChangeOrigin={setOriginInput}
             onChangeDestination={setDestinationInput}
+            onSelectOriginCoords={(coords) => setDroppedOrigin(coords)}
+            onSelectDestinationCoords={(coords) => setDroppedDestination(coords)}
             onSwapLocations={handleSwapLocations}
             departureMode={departureMode}
             customTime={customTime}
@@ -527,6 +614,8 @@ export default function App() {
               onLeaveCarpool={carpool.leaveRide}
               onCancelCarpool={carpool.cancelRide}
               gtfsData={activeGtfs.bus}
+              metroGtfsData={activeGtfs.metro}
+              pois={poisByCity[city.id] ?? []}
               pickMode={pickMode}
               onCancelPickMode={() => {
                 setPickMode(null);

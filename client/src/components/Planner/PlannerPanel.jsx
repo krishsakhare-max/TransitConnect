@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { formatCurrency, formatMinutes } from "../../lib/planner/index.js";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { formatCurrency, formatMinutes, searchNominatimPlaces } from "../../lib/planner/index.js";
 
 const MODE_ICON = {
   metro: "🚇",
@@ -15,14 +15,134 @@ const TAG_LABELS = {
   cheapest: "Cheapest",
   "least-walking": "Least walking",
   auto: "Direct Auto",
+  taxi: "Direct Taxi",
 };
+
+function LocationField({
+  id,
+  dotClass,
+  label,
+  placeholder,
+  value,
+  onChange,
+  onSelectSuggestion,
+  localIndex,
+  city,
+  extraButtons,
+}) {
+  const [open, setOpen] = useState(false);
+  const [remoteResults, setRemoteResults] = useState([]);
+  const wrapRef = useRef(null);
+
+  useEffect(() => {
+    const onDocClick = (event) => {
+      if (wrapRef.current && !wrapRef.current.contains(event.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const localMatches = useMemo(() => {
+    const q = value.trim().toLowerCase();
+    if (!q) return localIndex.slice(0, 8);
+    const exact = [];
+    const starts = [];
+    const contains = [];
+    for (const item of localIndex) {
+      const lowerName = item.name.toLowerCase();
+      if (lowerName === q) {
+        exact.push(item);
+      } else if (lowerName.startsWith(q)) {
+        starts.push(item);
+      } else if (item.searchText.includes(q)) {
+        contains.push(item);
+      }
+    }
+    return [...exact, ...starts, ...contains].slice(0, 10);
+  }, [value, localIndex]);
+
+  useEffect(() => {
+    const q = value.trim();
+    if (!open || q.length < 3 || localMatches.length >= 5) {
+      setRemoteResults([]);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      const hits = await searchNominatimPlaces(q, city.bounds, city.label);
+      setRemoteResults(hits);
+    }, 320);
+    return () => window.clearTimeout(timer);
+  }, [value, open, localMatches.length, city.bounds, city.label]);
+
+  const combined = useMemo(() => {
+    const seen = new Set(localMatches.map((m) => m.name.toLowerCase()));
+    const extra = remoteResults.filter((r) => !seen.has(r.name.toLowerCase()));
+    return [...localMatches, ...extra].slice(0, 8);
+  }, [localMatches, remoteResults]);
+
+  return (
+    <div className="autocomplete-wrap" ref={wrapRef}>
+      <div className="input-with-icons">
+        <span className={`dot-indicator ${dotClass}`} aria-hidden="true" />
+        <label htmlFor={id} className="sr-only">
+          {label}
+        </label>
+        <input
+          id={id}
+          value={value}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            onChange(event.target.value);
+            onSelectSuggestion(null);
+            setOpen(true);
+          }}
+          placeholder={placeholder}
+          autoComplete="off"
+          required
+        />
+        {extraButtons}
+      </div>
+
+      {open && combined.length > 0 ? (
+        <ul className="autocomplete-dropdown" role="listbox" aria-label={`${label} suggestions`}>
+          {combined.map((item, idx) => (
+            <li key={`${item.name}-${idx}`}>
+              <button
+                type="button"
+                className="autocomplete-option"
+                onClick={() => {
+                  onChange(item.name);
+                  onSelectSuggestion(
+                    typeof item.lat === "number" && typeof item.lng === "number"
+                      ? { lat: item.lat, lng: item.lng, label: item.name }
+                      : null,
+                  );
+                  setOpen(false);
+                }}
+              >
+                <span className="autocomplete-name">{item.name}</span>
+                {item.subtitle ? <span className="caption muted">{item.subtitle}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
 
 export default function PlannerPanel({
   city,
+  gtfsBundle,
+  pois = [],
   originInput,
   destinationInput,
   onChangeOrigin,
   onChangeDestination,
+  onSelectOriginCoords,
+  onSelectDestinationCoords,
   onSwapLocations,
   departureMode,
   customTime,
@@ -47,6 +167,45 @@ export default function PlannerPanel({
 }) {
   const [expandedLegs, setExpandedLegs] = useState({});
 
+  const localIndex = useMemo(() => {
+    const items = [];
+    const seen = new Set();
+    const pushItem = (name, subtitle, lat, lng, aliases = []) => {
+      if (!name) return;
+      const key = name.trim().toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      items.push({
+        name: name.trim(),
+        subtitle,
+        lat,
+        lng,
+        searchText: [name, ...aliases].join(" ").toLowerCase(),
+      });
+    };
+
+    for (const node of city.nodes ?? []) {
+      pushItem(node.name, node.zone || node.kind, node.lat, node.lng, node.aliases);
+    }
+    for (const area of city.areas ?? []) {
+      pushItem(area.name, `${area.zone || "Area"}`, null, null, area.aliases);
+    }
+    for (const place of city.places ?? []) {
+      pushItem(place.name, place.category || place.zone || "Landmark", null, null, place.aliases);
+    }
+    for (const stop of gtfsBundle?.metro?.stops ?? []) {
+      pushItem(stop.name, "Metro station", stop.lat, stop.lng);
+    }
+    for (const stop of gtfsBundle?.bus?.stops ?? []) {
+      pushItem(stop.name, "Bus / BRTS stop", stop.lat, stop.lng);
+    }
+    for (const poi of pois) {
+      pushItem(poi.name, poi.category || "Landmark", poi.lat, poi.lng);
+    }
+
+    return items;
+  }, [city.nodes, city.areas, city.places, gtfsBundle, pois]);
+
   const toggleDetails = (legKey) => {
     setExpandedLegs((prev) => ({ ...prev, [legKey]: !prev[legKey] }));
   };
@@ -54,8 +213,13 @@ export default function PlannerPanel({
   const warnings = selectedJourney?.warnings?.length
     ? selectedJourney.warnings
     : (raptorResult?.warnings ?? []);
+  const serviceClosedNow = warnings.some(
+    (w) => w.startsWith("Service starts at") || w.startsWith("No transit"),
+  );
   const options = raptorResult
-    ? [...(raptorResult.journeys ?? []), raptorResult.directAuto].filter(Boolean)
+    ? serviceClosedNow
+      ? [raptorResult.directAuto, raptorResult.directTaxi].filter(Boolean)
+      : [...(raptorResult.journeys ?? []), raptorResult.directAuto].filter(Boolean)
     : [];
 
   return (
@@ -71,39 +235,40 @@ export default function PlannerPanel({
           }}
         >
           <div className="stacked-inputs">
-            <div className="input-with-icons">
-              <span className="dot-indicator origin" aria-hidden="true" />
-              <label htmlFor="planner-origin" className="sr-only">
-                From
-              </label>
-              <input
-                id="planner-origin"
-                list="city-stops-datalist"
-                value={originInput}
-                onChange={(event) => onChangeOrigin(event.target.value)}
-                placeholder="From: stop, area, or address"
-                required
-              />
-              <button
-                type="button"
-                className="field-icon-btn"
-                disabled={locating}
-                onClick={onUseLiveLocation}
-                aria-label="Use my live location"
-                title="Use live location"
-              >
-                {locating ? "…" : "🎯"}
-              </button>
-              <button
-                type="button"
-                className="field-icon-btn"
-                onClick={() => onPickOnMap("origin")}
-                aria-label="Pick starting point on map"
-                title="Pick on map"
-              >
-                📌
-              </button>
-            </div>
+            <LocationField
+              id="planner-origin"
+              dotClass="origin"
+              label="From"
+              placeholder="From: area, landmark, stop, or address"
+              value={originInput}
+              onChange={onChangeOrigin}
+              onSelectSuggestion={(coords) => onSelectOriginCoords?.(coords)}
+              localIndex={localIndex}
+              city={city}
+              extraButtons={
+                <>
+                  <button
+                    type="button"
+                    className="field-icon-btn"
+                    disabled={locating}
+                    onClick={onUseLiveLocation}
+                    aria-label="Use my live location"
+                    title="Use live location"
+                  >
+                    {locating ? "…" : "🎯"}
+                  </button>
+                  <button
+                    type="button"
+                    className="field-icon-btn"
+                    onClick={() => onPickOnMap("origin")}
+                    aria-label="Pick starting point on map"
+                    title="Pick on map"
+                  >
+                    📌
+                  </button>
+                </>
+              }
+            />
 
             <div className="swap-divider">
               <button
@@ -117,36 +282,29 @@ export default function PlannerPanel({
               </button>
             </div>
 
-            <div className="input-with-icons">
-              <span className="dot-indicator dest" aria-hidden="true" />
-              <label htmlFor="planner-destination" className="sr-only">
-                To
-              </label>
-              <input
-                id="planner-destination"
-                list="city-stops-datalist"
-                value={destinationInput}
-                onChange={(event) => onChangeDestination(event.target.value)}
-                placeholder="To: destination stop or area"
-                required
-              />
-              <button
-                type="button"
-                className="field-icon-btn"
-                onClick={() => onPickOnMap("destination")}
-                aria-label="Pick destination on map"
-                title="Pick on map"
-              >
-                📌
-              </button>
-            </div>
+            <LocationField
+              id="planner-destination"
+              dotClass="dest"
+              label="To"
+              placeholder="To: area, landmark, stop, or address"
+              value={destinationInput}
+              onChange={onChangeDestination}
+              onSelectSuggestion={(coords) => onSelectDestinationCoords?.(coords)}
+              localIndex={localIndex}
+              city={city}
+              extraButtons={
+                <button
+                  type="button"
+                  className="field-icon-btn"
+                  onClick={() => onPickOnMap("destination")}
+                  aria-label="Pick destination on map"
+                  title="Pick on map"
+                >
+                  📌
+                </button>
+              }
+            />
           </div>
-
-          <datalist id="city-stops-datalist">
-            {city.nodes.map((node) => (
-              <option key={node.id} value={node.name} />
-            ))}
-          </datalist>
 
           <div className="planner-chips-row">
             <button
@@ -216,7 +374,21 @@ export default function PlannerPanel({
                     className={isSelected ? "alt-card active" : "alt-card"}
                     onClick={() => onSelectTag(opt.tag)}
                   >
-                    <span className="caption">{TAG_LABELS[opt.tag] ?? opt.tag}</span>
+                    <span className="caption">
+                      {opt.tag === "auto"
+                        ? opt.isNight
+                          ? "Auto now (+25% night)"
+                          : "Auto now"
+                        : opt.tag === "taxi"
+                          ? opt.isNight
+                            ? "Taxi now (+25% night)"
+                            : "Taxi now"
+                          : opt.tag === "fastest" &&
+                              raptorResult.directAuto &&
+                              raptorResult.directAuto.totalMin < opt.totalMin
+                            ? "Fastest transit"
+                            : (TAG_LABELS[opt.tag] ?? opt.tag)}
+                    </span>
                     <strong>{formatMinutes(opt.totalMin)}</strong>
                     <span className="caption">
                       {formatCurrency(opt.totalFare)} • {opt.transfers} xfer • {opt.arriveTime}
