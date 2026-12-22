@@ -7,10 +7,9 @@ COPY server/package.json ./server/
 RUN npm ci || npm install
 
 COPY scripts ./scripts
-COPY public/bmtc-gtfs ./public/bmtc-gtfs
 COPY client ./client
 
-RUN npm run build
+RUN npm run build --workspace=client
 
 FROM node:20-alpine AS runner
 WORKDIR /app
