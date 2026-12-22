@@ -457,4 +457,25 @@ describe("RAPTOR Transit Engine", () => {
     expect(cheapest.totalFare).toBeLessThanOrEqual(fastest.totalFare);
     expect(fastest.totalMin).toBeLessThanOrEqual(cheapest.totalMin);
   });
+
+  it("excludes transit journeys that are both slower and more expensive than directAuto", () => {
+    const base = makeFixtureFeed();
+    // Make the metro slow and expensive relative to a ~1.5km directAuto trip
+    base.routes[0].trips = [[0, 545, 545, 580, 580, 610, 610]];
+    base.fares.pairFares = { "mA->mB": 200, "mA->mC": 300 };
+    const index = mergeCityFeeds([base]);
+
+    const result = planRaptorJourneys({
+      origin: { name: "Origin", lat: 23.02, lng: 72.55 },
+      destination: { name: "Dest", lat: 23.02, lng: 72.565 },
+      departureAt: new Date("2026-06-01T09:00:00+05:30"),
+      index,
+    });
+
+    for (const j of result.journeys) {
+      const dominated =
+        j.totalMin >= result.directAuto.totalMin && j.totalFare >= result.directAuto.totalFare;
+      expect(dominated).toBe(false);
+    }
+  });
 });

@@ -27,14 +27,22 @@ function estimateWalkMinutes(distMeters, cfg) {
   return Math.max(1, Math.round(distMeters / speedMPerMin));
 }
 
-function estimateAutoOrTaxi(distMeters, cfg, mode = "auto") {
+function isNightMinute(totalMin) {
+  const norm = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  return norm >= 23 * 60 || norm < 5 * 60;
+}
+
+function estimateAutoOrTaxi(distMeters, cfg, mode = "auto", depMin = 540) {
   const km = Math.max(0.5, distMeters / 1000);
   const base = mode === "taxi" ? cfg.taxiBaseInr : cfg.autoBaseInr;
+  const baseKm = mode === "taxi" ? (cfg.taxiBaseKm ?? 2.0) : (cfg.autoBaseKm ?? 1.5);
   const perKm = mode === "taxi" ? cfg.taxiPerKmInr : cfg.autoPerKmInr;
-  const speedKmh = mode === "taxi" ? 22 : 20;
-  const durationMin = Math.max(4, Math.round((km / speedKmh) * 60));
-  const fare = Math.round(base + km * perKm);
-  return { durationMin, fare };
+  const speedKmh = mode === "taxi" ? (cfg.taxiSpeedKmh ?? 22) : (cfg.autoSpeedKmh ?? 18);
+  const durationMin = Math.max(4, Math.round((km / speedKmh) * 60) + 2);
+  const dayFare = base + Math.max(0, km - baseKm) * perKm;
+  const nightMultiplier = isNightMinute(depMin) ? 1.25 : 1.0;
+  const fare = Math.round(dayFare * nightMultiplier);
+  return { durationMin, fare, isNight: nightMultiplier > 1 };
 }
 
 /**
@@ -187,22 +195,26 @@ export function findNearbyStops(
 }
 
 function lookupLegFare(route, fromStop, toStop, hops, index) {
+  const mult = RAPTOR_DEFAULTS.fareMultiplier ?? 1.3;
   const fares = index.feedFares?.[route.feedIdx];
   if (fares?.pairFares) {
-    const direct = fares.pairFares[`${fromStop.id}->${toStop.id}`];
-    if (typeof direct === "number") return direct;
+    const fKey = fromStop.zoneId || fromStop.id;
+    const tKey = toStop.zoneId || toStop.id;
+    const direct =
+      fares.pairFares[`${fromStop.id}->${toStop.id}`] ?? fares.pairFares[`${fKey}->${tKey}`];
+    if (typeof direct === "number") return Math.round(direct * mult);
   }
   if (fares?.areaFares && fromStop.areaId && toStop.areaId) {
     const areaFare = fares.areaFares[`${fromStop.areaId}->${toStop.areaId}`];
-    if (typeof areaFare === "number") return areaFare;
+    if (typeof areaFare === "number") return Math.round(areaFare * mult);
   }
   if (route.mode === "metro") {
-    return Math.min(40, Math.max(5, 5 + hops * 4));
+    return Math.round(Math.min(40, Math.max(5, 5 + hops * 4)) * mult);
   }
   if (route.mode === "brts") {
-    return Math.min(30, Math.max(5, 5 + hops * 2));
+    return Math.round(Math.min(30, Math.max(5, 5 + hops * 2)) * mult);
   }
-  return Math.min(45, Math.max(10, 10 + hops * 2));
+  return Math.round(Math.min(45, Math.max(10, 10 + hops * 2)) * mult);
 }
 
 function findEarliestTripIndex(trips, stopPos, minBoardMin, activeServiceSet) {
@@ -515,7 +527,7 @@ function reconstructJourney(
         fare: 0,
       });
     } else {
-      const est = estimateAutoOrTaxi(lastDistM, cfg, "auto");
+      const est = estimateAutoOrTaxi(lastDistM, cfg, "auto", endArrMin);
       lastLegMin = est.durationMin;
       lastLegFare = est.fare;
       rawLegs.push({
@@ -528,7 +540,7 @@ function reconstructJourney(
         arriveTime: formatMinutesToHHMM(endArrMin + lastLegMin),
         durationMin: lastLegMin,
         distanceM: lastDistM,
-        routeName: "Auto-rickshaw",
+        routeName: est.isNight ? "Auto-rickshaw (night fare)" : "Auto-rickshaw",
         stopsCount: 0,
         fare: lastLegFare,
       });
@@ -629,8 +641,8 @@ export function planRaptorJourneys({
   const requestedDepMin = depDate.getHours() * 60 + depDate.getMinutes();
   const dayMask = 1 << depDate.getDay();
 
-  const autoEst = estimateAutoOrTaxi(directDistM, cfg, "auto");
-  const taxiEst = estimateAutoOrTaxi(directDistM, cfg, "taxi");
+  const autoEst = estimateAutoOrTaxi(directDistM, cfg, "auto", requestedDepMin);
+  const taxiEst = estimateAutoOrTaxi(directDistM, cfg, "taxi", requestedDepMin);
   const doorToDoorAuto = {
     legs: [
       {
@@ -643,7 +655,7 @@ export function planRaptorJourneys({
         arriveTime: formatMinutesToHHMM(requestedDepMin + autoEst.durationMin),
         durationMin: autoEst.durationMin,
         distanceM: directDistM,
-        routeName: "Direct Auto-rickshaw",
+        routeName: autoEst.isNight ? "Direct Auto (night fare +25%)" : "Direct Auto-rickshaw",
         stopsCount: 0,
         fare: autoEst.fare,
       },
@@ -656,8 +668,36 @@ export function planRaptorJourneys({
     arriveTime: formatMinutesToHHMM(requestedDepMin + autoEst.durationMin),
     tag: "auto",
     warnings: [],
+    isNight: autoEst.isNight,
     taxiFare: taxiEst.fare,
     taxiMin: taxiEst.durationMin,
+  };
+  const doorToDoorTaxi = {
+    legs: [
+      {
+        mode: "taxi",
+        from: origin.name,
+        to: destination.name,
+        fromCoords: [origin.lat, origin.lng],
+        toCoords: [destination.lat, destination.lng],
+        departTime: formatMinutesToHHMM(requestedDepMin),
+        arriveTime: formatMinutesToHHMM(requestedDepMin + taxiEst.durationMin),
+        durationMin: taxiEst.durationMin,
+        distanceM: directDistM,
+        routeName: taxiEst.isNight ? "Direct Taxi (night fare +25%)" : "Direct Taxi",
+        stopsCount: 0,
+        fare: taxiEst.fare,
+      },
+    ],
+    totalMin: taxiEst.durationMin,
+    totalFare: taxiEst.fare,
+    transfers: 0,
+    walkMeters: 0,
+    departTime: formatMinutesToHHMM(requestedDepMin),
+    arriveTime: formatMinutesToHHMM(requestedDepMin + taxiEst.durationMin),
+    tag: "taxi",
+    warnings: [],
+    isNight: taxiEst.isNight,
   };
 
   // Same-neighborhood walk-only journey
@@ -689,13 +729,19 @@ export function planRaptorJourneys({
       tag: "fastest",
       warnings: [],
     };
-    return { journeys: [walkJourney], directAuto: doorToDoorAuto, warnings: [] };
+    return {
+      journeys: [walkJourney],
+      directAuto: doorToDoorAuto,
+      directTaxi: doorToDoorTaxi,
+      warnings: [],
+    };
   }
 
   if (!index || index.stops.length === 0) {
     return {
       journeys: [],
       directAuto: doorToDoorAuto,
+      directTaxi: doorToDoorTaxi,
       warnings: ["Transit timetable unavailable."],
     };
   }
@@ -721,6 +767,7 @@ export function planRaptorJourneys({
     return {
       journeys: [],
       directAuto: doorToDoorAuto,
+      directTaxi: doorToDoorTaxi,
       warnings: ["No transit stops nearby. Use Auto or Taxi."],
     };
   }
@@ -799,7 +846,7 @@ export function planRaptorJourneys({
           lastMin = estimateWalkMinutes(lastM, cfg);
           walkAddM = lastM;
         } else {
-          const est = estimateAutoOrTaxi(lastM, cfg, "auto");
+          const est = estimateAutoOrTaxi(lastM, cfg, "auto", arr);
           lastMin = est.durationMin;
           lastCost = est.fare;
         }
@@ -831,12 +878,16 @@ export function planRaptorJourneys({
         cfg,
       );
       const sig = journey.legs.map((l) => `${l.mode}:${l.routeName}:${l.from}->${l.to}`).join("|");
-      if (!seenSignatures.has(sig)) {
+      const dominatedByAuto =
+        warnings.length === 0 &&
+        journey.totalMin >= doorToDoorAuto.totalMin &&
+        journey.totalFare >= doorToDoorAuto.totalFare;
+      if (!dominatedByAuto && !seenSignatures.has(sig)) {
         seenSignatures.add(sig);
         journeys.push(journey);
       }
     }
   }
 
-  return { journeys, directAuto: doorToDoorAuto, warnings };
+  return { journeys, directAuto: doorToDoorAuto, directTaxi: doorToDoorTaxi, warnings };
 }

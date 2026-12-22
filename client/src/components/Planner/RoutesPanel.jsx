@@ -31,7 +31,7 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
   const [modeFilter, setModeFilter] = useState("all");
   const [expandedGroups, setExpandedGroups] = useState({});
   const [flippedDirection, setFlippedDirection] = useState({});
-  const [visibleCount, setVisibleCount] = useState(25);
+  const [visibleCount, setVisibleCount] = useState(200);
 
   const groupedLines = useMemo(() => {
     const groups = new Map();
@@ -90,7 +90,7 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
     }
 
     for (const p of busPatterns) {
-      const mode = classifyMode(p.routeShortName, p.routeLongName);
+      const mode = p.mode === "brts" ? "brts" : classifyMode(p.routeShortName, p.routeLongName);
       const parentKey = getParentLineKey(p.routeShortName, p.routeLongName);
       addEntry({
         id: `b-${p.id}`,
@@ -161,7 +161,7 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setVisibleCount(25);
+            setVisibleCount(200);
           }}
           placeholder="Search line, route, or stop..."
           aria-label="Search routes"
@@ -173,11 +173,18 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
               key={opt.id}
               type="button"
               className={modeFilter === opt.id ? "pill-chip active" : "pill-chip"}
-              onClick={() => setModeFilter(opt.id)}
+              onClick={() => {
+                setModeFilter(opt.id);
+                setVisibleCount(200);
+              }}
             >
               {opt.label}
             </button>
           ))}
+        </div>
+
+        <div className="caption muted">
+          Showing {shown.length} of {filtered.length} routes
         </div>
       </div>
 
@@ -262,9 +269,9 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
               <button
                 type="button"
                 className="ghost-btn"
-                onClick={() => setVisibleCount((prev) => prev + 25)}
+                onClick={() => setVisibleCount(filtered.length)}
               >
-                Show more ({filtered.length - shown.length} left)
+                Show all ({filtered.length})
               </button>
             </div>
           ) : null}

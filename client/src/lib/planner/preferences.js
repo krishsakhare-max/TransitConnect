@@ -43,15 +43,20 @@ export const RAPTOR_DEFAULTS = {
   footpathRadiusM: 300,
   lastMileWalkMaxM: 1000,
   walkSpeedKmh: 4.8,
-  detourFactor: 1.3,
+  detourFactor: 1.35,
+  autoSpeedKmh: 18,
+  taxiSpeedKmh: 22,
   minTransferBusMin: 3,
   minTransferMetroMin: 5,
   maxFirstWaitMin: 45,
   maxRounds: 4,
-  autoBaseInr: 30,
-  autoPerKmInr: 15,
-  taxiBaseInr: 50,
-  taxiPerKmInr: 20,
+  autoBaseInr: 33,
+  autoBaseKm: 1.5,
+  autoPerKmInr: 20,
+  taxiBaseInr: 65,
+  taxiBaseKm: 2.0,
+  taxiPerKmInr: 26,
+  fareMultiplier: 1.3,
 };
 
 export const VALUE_OF_TIME_PROFILES = {
@@ -79,9 +84,9 @@ export function getEdgeFare(edge) {
   }
   const mins = Number(edge.minutes ?? edge.travelMinutes ?? 5);
   if (edge.mode === "metro") {
-    return Math.min(60, Math.max(10, Math.round(10 + mins * 1.8)));
+    return Math.min(78, Math.max(13, Math.round((10 + mins * 1.8) * 1.3)));
   }
-  return Math.min(45, Math.max(10, Math.round(8 + mins * 1.2)));
+  return Math.min(59, Math.max(13, Math.round((8 + mins * 1.2) * 1.3)));
 }
 
 export function computeTransitionCost({ edge, previousLine, preference, observedCrowd }) {

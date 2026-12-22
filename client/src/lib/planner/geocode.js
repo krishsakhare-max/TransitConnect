@@ -1,9 +1,13 @@
 import { findNearestNode, findNodeByQuery, haversineKm, normalizeQuery } from "./graph.js";
+import { RAPTOR_DEFAULTS } from "./preferences.js";
 
-const WALK_SPEED_KMH = 5;
+const WALK_SPEED_KMH = RAPTOR_DEFAULTS.walkSpeedKmh;
 
 function computeWalkingMinutes(distanceKm) {
-  return Math.max(1, Math.round((distanceKm / WALK_SPEED_KMH) * 60));
+  return Math.max(
+    1,
+    Math.round(((distanceKm * RAPTOR_DEFAULTS.detourFactor) / WALK_SPEED_KMH) * 60),
+  );
 }
 
 function findPlaceOrAreaMatch(query, nodes, areas = [], places = []) {
@@ -149,7 +153,7 @@ export async function resolveTransitLocation(
   query,
   nodes = [],
   bounds = null,
-  { areas = [], places = [], cityLabel = "" } = {},
+  { areas = [], places = [], gtfsStops = [], cityLabel = "" } = {},
 ) {
   const trimmed = String(query ?? "").trim();
   if (!trimmed) {
@@ -178,6 +182,22 @@ export async function resolveTransitLocation(
       distanceKm: 0.4,
       walkingMinutes: 5,
     };
+  }
+
+  if (gtfsStops.length > 0) {
+    const gtfsMatch = findNodeByQuery(trimmed, gtfsStops);
+    if (gtfsMatch) {
+      const nearest = findNearestNode(gtfsMatch.lat, gtfsMatch.lng, nodes);
+      return {
+        input: gtfsMatch.name,
+        matchedNode: nearest?.node ?? gtfsMatch,
+        matchType: "nearest",
+        matchedLabel: gtfsMatch.name,
+        coordinates: { lat: gtfsMatch.lat, lng: gtfsMatch.lng },
+        distanceKm: nearest ? Number(nearest.distanceKm.toFixed(2)) : 0,
+        walkingMinutes: nearest ? computeWalkingMinutes(nearest.distanceKm) : 0,
+      };
+    }
   }
 
   try {
@@ -209,4 +229,237 @@ export async function resolveTransitLocation(
   } catch {
     return null;
   }
+}
+
+/**
+ * Search Nominatim for city landmarks, small areas, societies, and addresses (autocomplete).
+ */
+export async function searchNominatimPlaces(query, bounds, cityLabel) {
+  const trimmed = String(query ?? "").trim();
+  if (trimmed.length < 3) return [];
+
+  const searchQuery =
+    cityLabel && !trimmed.toLowerCase().includes(cityLabel.toLowerCase())
+      ? `${trimmed}, ${cityLabel}`
+      : trimmed;
+
+  const params = new URLSearchParams({
+    q: searchQuery,
+    format: "jsonv2",
+    limit: "5",
+    countrycodes: "in",
+  });
+
+  if (bounds) {
+    params.set("viewbox", `${bounds.minLng},${bounds.maxLat},${bounds.maxLng},${bounds.minLat}`);
+    params.set("bounded", "1");
+  }
+
+  try {
+    const response = await fetch(
+      `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+      {
+        headers: { Accept: "application/json" },
+      },
+    );
+    if (!response.ok) return [];
+    const results = await response.json();
+    if (!Array.isArray(results)) return [];
+    return results
+      .map((item) => {
+        const lat = Number.parseFloat(item.lat);
+        const lng = Number.parseFloat(item.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+        const parts = String(item.display_name || "")
+          .split(",")
+          .map((s) => s.trim());
+        const shortName = parts[0] || trimmed;
+        const subtitle = parts.slice(1, 3).join(", ");
+        return {
+          name: shortName,
+          subtitle: subtitle || cityLabel,
+          lat,
+          lng,
+          kind: "place",
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+const osrmCache = new Map();
+
+function formatMinHHMM(totalMin) {
+  const norm = ((Math.round(totalMin) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(norm / 60)).padStart(2, "0")}:${String(norm % 60).padStart(2, "0")}`;
+}
+
+function parseHHMMToMin(hhmm) {
+  const [h, m] = String(hhmm || "00:00")
+    .split(":")
+    .map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+}
+
+async function fetchOsrmRoute(profile, fromCoords, toCoords) {
+  const key = `${profile}:${fromCoords[0].toFixed(4)},${fromCoords[1].toFixed(4)}->${toCoords[0].toFixed(4)},${toCoords[1].toFixed(4)}`;
+  if (osrmCache.has(key)) {
+    return osrmCache.get(key);
+  }
+
+  const url = `https://router.project-osrm.org/route/v1/${profile}/${fromCoords[1]},${fromCoords[0]};${toCoords[1]},${toCoords[0]}?overview=simplified&geometries=geojson`;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const route = data?.routes?.[0];
+    if (!route || !Number.isFinite(route.distance)) return null;
+
+    const shape = Array.isArray(route.geometry?.coordinates)
+      ? route.geometry.coordinates.map(([lng, lat]) => [
+          Number(lat.toFixed(5)),
+          Number(lng.toFixed(5)),
+        ])
+      : null;
+
+    const result = {
+      distanceM: Math.round(route.distance),
+      durationSec: Number(route.duration) || 0,
+      shape,
+    };
+    osrmCache.set(key, result);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Refine walk/auto/taxi legs in RAPTOR journeys with real street-network distances & polylines via OSRM.
+ * Falls back gracefully to haversine * 1.3 if offline or OSRM times out.
+ */
+export async function refineJourneysWithStreetDistances(raptorResult) {
+  if (!raptorResult) return raptorResult;
+
+  const refineSingleJourney = async (journey) => {
+    if (!journey?.legs?.length) return journey;
+    const refinedLegs = await Promise.all(
+      journey.legs.map(async (leg) => {
+        if (
+          (leg.mode !== "walk" && leg.mode !== "auto" && leg.mode !== "taxi") ||
+          !leg.fromCoords ||
+          !leg.toCoords
+        ) {
+          return leg;
+        }
+
+        const straightM =
+          haversineKm(leg.fromCoords[0], leg.fromCoords[1], leg.toCoords[0], leg.toCoords[1]) *
+          1000;
+        if (straightM < 25) return leg;
+
+        const osrm = await fetchOsrmRoute("driving", leg.fromCoords, leg.toCoords);
+        if (!osrm) return leg;
+
+        if (leg.mode === "walk") {
+          // Use real OSRM street distance unless it's a car-only highway U-turn (> 2x straight line)
+          const useOsrmWalk = osrm.distanceM <= straightM * 2.0;
+          const distanceM = useOsrmWalk
+            ? osrm.distanceM
+            : Math.round(straightM * RAPTOR_DEFAULTS.detourFactor);
+          const durationMin = Math.max(
+            1,
+            Math.round(distanceM / ((RAPTOR_DEFAULTS.walkSpeedKmh * 1000) / 60)),
+          );
+          return {
+            ...leg,
+            distanceM,
+            durationMin,
+            shape: useOsrmWalk ? (osrm.shape ?? leg.shape) : leg.shape,
+          };
+        }
+
+        // Auto-rickshaw & Taxi: use OSRM road distance + realistic Indian city traffic speed + night fare (23:00-05:00)
+        const distanceM = osrm.distanceM;
+        const km = distanceM / 1000;
+        const depMin = parseHHMMToMin(leg.departTime);
+        const isNight = depMin >= 23 * 60 || depMin < 5 * 60;
+        const nightMult = isNight ? 1.25 : 1.0;
+        const speedKmh =
+          leg.mode === "taxi"
+            ? (RAPTOR_DEFAULTS.taxiSpeedKmh ?? 22)
+            : (RAPTOR_DEFAULTS.autoSpeedKmh ?? 18);
+        const durationMin = Math.max(4, Math.round((km / speedKmh) * 60) + 2);
+        const baseFare =
+          leg.mode === "taxi"
+            ? RAPTOR_DEFAULTS.taxiBaseInr +
+              Math.max(0, km - (RAPTOR_DEFAULTS.taxiBaseKm ?? 2.0)) * RAPTOR_DEFAULTS.taxiPerKmInr
+            : RAPTOR_DEFAULTS.autoBaseInr +
+              Math.max(0, km - (RAPTOR_DEFAULTS.autoBaseKm ?? 1.5)) * RAPTOR_DEFAULTS.autoPerKmInr;
+        const fare = Math.round(baseFare * nightMult);
+
+        return {
+          ...leg,
+          distanceM,
+          durationMin,
+          fare,
+          shape: osrm.shape ?? leg.shape,
+        };
+      }),
+    );
+
+    // Recompute cascaded depart/arrive times, totalMin, totalFare, walkMeters
+    let cursorMin = parseHHMMToMin(journey.departTime);
+    const cascaded = refinedLegs.map((leg, idx) => {
+      const isTransit = leg.mode !== "walk" && leg.mode !== "auto" && leg.mode !== "taxi";
+      if (isTransit && idx > 0) {
+        const scheduledDep = parseHHMMToMin(leg.departTime);
+        if (scheduledDep >= cursorMin) {
+          cursorMin = scheduledDep;
+        }
+      }
+      const departTime = formatMinHHMM(cursorMin);
+      cursorMin += leg.durationMin;
+      const arriveTime = formatMinHHMM(cursorMin);
+      return { ...leg, departTime, arriveTime };
+    });
+
+    const totalMin = Math.max(1, cursorMin - parseHHMMToMin(journey.departTime));
+    const totalFare = cascaded.reduce((sum, l) => sum + (l.fare ?? 0), 0);
+    const walkMeters = cascaded
+      .filter((l) => l.mode === "walk")
+      .reduce((sum, l) => sum + (l.distanceM ?? 0), 0);
+
+    return {
+      ...journey,
+      legs: cascaded,
+      totalMin,
+      totalFare,
+      walkMeters,
+      arriveTime: formatMinHHMM(parseHHMMToMin(journey.departTime) + totalMin),
+    };
+  };
+
+  const [refinedJourneys, directAuto, directTaxi] = await Promise.all([
+    Promise.all((raptorResult.journeys ?? []).map(refineSingleJourney)),
+    raptorResult.directAuto ? refineSingleJourney(raptorResult.directAuto) : Promise.resolve(null),
+    raptorResult.directTaxi ? refineSingleJourney(raptorResult.directTaxi) : Promise.resolve(null),
+  ]);
+
+  const hasWarnings = (raptorResult.warnings ?? []).length > 0;
+  const journeys =
+    !hasWarnings && directAuto
+      ? refinedJourneys.filter(
+          (j) => !(j.totalMin >= directAuto.totalMin && j.totalFare >= directAuto.totalFare),
+        )
+      : refinedJourneys;
+
+  return {
+    ...raptorResult,
+    journeys,
+    directAuto,
+    directTaxi,
+  };
 }

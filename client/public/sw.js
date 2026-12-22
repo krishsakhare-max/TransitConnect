@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v3";
 const SHELL_CACHE = `transit-connect-shell-${CACHE_VERSION}`;
 const ASSETS_CACHE = `transit-connect-assets-${CACHE_VERSION}`;
 const DATA_CACHE = `transit-connect-data-${CACHE_VERSION}`;
@@ -71,21 +71,18 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // GTFS JSON data: stale-while-revalidate
+  // GTFS JSON data: network-first with cache fallback so updated timetables appear immediately
   if (url.pathname.startsWith("/data/")) {
     event.respondWith(
       caches.open(DATA_CACHE).then((cache) =>
-        cache.match(request).then((cached) => {
-          const networkPromise = fetch(request)
-            .then((response) => {
-              if (response.ok) {
-                cache.put(request, response.clone());
-              }
-              return response;
-            })
-            .catch(() => cached);
-          return cached || networkPromise;
-        }),
+        fetch(request)
+          .then((response) => {
+            if (response.ok) {
+              cache.put(request, response.clone());
+            }
+            return response;
+          })
+          .catch(() => cache.match(request)),
       ),
     );
   }

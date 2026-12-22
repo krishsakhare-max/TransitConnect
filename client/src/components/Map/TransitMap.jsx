@@ -40,6 +40,8 @@ export default function TransitMap({
   onLeaveCarpool,
   onCancelCarpool,
   gtfsData = null,
+  metroGtfsData = null,
+  pois = [],
   pickMode = null,
   onCancelPickMode,
   onMapPick,
@@ -276,10 +278,40 @@ export default function TransitMap({
         {
           color: getLineColor(edge),
           weight: edge.mode === "metro" ? 3.5 : 2,
-          opacity: 0.65,
+          opacity: 0.55,
           dashArray: edge.mode === "walk" ? "4 6" : undefined,
         },
       ).addTo(edgesLayer);
+    }
+
+    // Draw all GTFS BRTS shapes so the full Janmarg BRTS network appears on the map
+    if (activeMode !== "metro" && gtfsData?.routes?.length) {
+      for (const pattern of gtfsData.routes) {
+        if (pattern.mode !== "brts" || !Array.isArray(pattern.shape) || pattern.shape.length < 2) {
+          continue;
+        }
+        L.polyline(pattern.shape, {
+          color: modeColors.brts,
+          weight: 2.5,
+          opacity: 0.6,
+        })
+          .bindTooltip(`BRTS ${pattern.routeShortName}: ${pattern.routeLongName}`)
+          .addTo(edgesLayer);
+      }
+    }
+
+    // Draw all GTFS Metro shapes
+    if (activeMode !== "bus" && metroGtfsData?.routes?.length) {
+      for (const pattern of metroGtfsData.routes) {
+        if (!Array.isArray(pattern.shape) || pattern.shape.length < 2) continue;
+        L.polyline(pattern.shape, {
+          color: modeColors.metro,
+          weight: 3.5,
+          opacity: 0.8,
+        })
+          .bindTooltip(`Metro ${pattern.routeShortName}: ${pattern.routeLongName}`)
+          .addTo(edgesLayer);
+      }
     }
 
     if (selectedJourney?.legs?.length) {
@@ -416,6 +448,7 @@ export default function TransitMap({
     selectedCarpoolId,
     showHeatmap,
     gtfsData,
+    metroGtfsData,
     viewport,
     nodeLookup,
     onSelectCarpool,
@@ -423,16 +456,24 @@ export default function TransitMap({
 
   const handleSearchSubmit = (event) => {
     event.preventDefault();
-    const match = findNodeByQuery(searchQuery, nodes);
+    const match =
+      findNodeByQuery(searchQuery, nodes) ??
+      findNodeByQuery(searchQuery, gtfsData?.stops ?? []) ??
+      findNodeByQuery(searchQuery, pois);
     if (match && mapRef.current) {
       mapRef.current.setView([match.lat, match.lng], 15, { animate: true });
       const outgoing = edges.filter((e) => e.from === match.id && e.mode !== "walk");
       setSelectedStop({
         id: match.id,
         name: match.name,
-        kind: match.kind,
-        modes: match.modes ?? [],
-        lines: Array.from(new Set(outgoing.map((e) => e.line))).slice(0, 4),
+        kind: match.kind ?? "bus",
+        modes: match.modes ?? ["bus"],
+        lines:
+          outgoing.length > 0
+            ? Array.from(new Set(outgoing.map((e) => e.line))).slice(0, 4)
+            : match.routeCount
+              ? [`${match.routeCount} routes`]
+              : [],
         lat: match.lat,
         lng: match.lng,
       });
