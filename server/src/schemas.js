@@ -52,6 +52,26 @@ export const createSavedRouteSchema = z.object({
   observedCrowd: z.enum(["low", "medium", "high"]),
 });
 
+export const reportAlertSchema = z.object({
+  locationName: z
+    .string()
+    .trim()
+    .min(2, "Location is required")
+    .max(120, "Location must be at most 120 characters"),
+  lineName: z
+    .string()
+    .trim()
+    .min(1, "Line or service is required")
+    .max(80, "Line must be at most 80 characters"),
+  severity: z.enum(["high", "medium", "low"]).default("medium"),
+  title: z
+    .string()
+    .trim()
+    .min(3, "Alert title must be at least 3 characters")
+    .max(120, "Alert title must be at most 120 characters"),
+  description: z.string().trim().max(280, "Description must be at most 280 characters").optional().default(""),
+});
+
 /**
  * Validate input against a zod schema, throwing AppError(400, "validation_failed") on failure.
  * @template {z.ZodTypeAny} T

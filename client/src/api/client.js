@@ -273,3 +273,15 @@ export async function fetchLiveAlerts(cityId, refresh = false) {
   const query = refresh ? "?refresh=1" : "";
   return requestJson(`/api/alerts/${cityId}${query}`);
 }
+
+/**
+ * @param {string} cityId
+ * @param {{ locationName: string, lineName: string, severity: "high"|"medium"|"low", title: string, description?: string }} body
+ * @returns {Promise<{ verified: boolean, reportCount: number, requiredCount: number, locationName: string }>}
+ */
+export async function reportTransitAlert(cityId, body) {
+  return requestJson(`/api/alerts/${cityId}/report`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}

@@ -26,11 +26,58 @@ export default function AlertsPanel({
   updatedAt,
   loading = false,
   onRefresh,
+  onReportAlert,
   followedLines = [],
   onToggleFollowLine,
   onPlanAround,
 }) {
   const [filterMode, setFilterMode] = useState("all");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [locationName, setLocationName] = useState("");
+  const [lineName, setLineName] = useState(
+    city.id === "ahmedabad" ? "Janmarg BRTS" : "Namma Metro",
+  );
+  const [severity, setSeverity] = useState("medium");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [reportError, setReportError] = useState("");
+  const [reportNotice, setReportNotice] = useState("");
+
+  const handleSubmitReport = async (event) => {
+    event.preventDefault();
+    if (!onReportAlert) return;
+    setReportError("");
+    setReportNotice("");
+    setSubmitting(true);
+    try {
+      const res = await onReportAlert({
+        locationName: locationName.trim(),
+        lineName: lineName.trim(),
+        severity,
+        title: title.trim(),
+        description: description.trim(),
+      });
+      if (res.verified) {
+        setReportNotice(
+          `Verified by ${res.reportCount} commuters at ${res.locationName}. Alert is now live!`,
+        );
+        setTitle("");
+        setDescription("");
+        setLocationName("");
+      } else {
+        setReportNotice(
+          `Report recorded at ${res.locationName} (${res.reportCount}/${res.requiredCount} commuters). It will be posted once ${res.requiredCount} distinct users report at this location.`,
+        );
+        setTitle("");
+        setDescription("");
+      }
+    } catch (err) {
+      setReportError(err?.message || "Unable to submit alert report.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const sortedAlerts = useMemo(() => {
     const raw = [...(alerts ?? city.alerts ?? [])];
@@ -73,6 +120,15 @@ export default function AlertsPanel({
           >
             Followed ★ ({followedLines.length})
           </button>
+          {onReportAlert ? (
+            <button
+              type="button"
+              className={reportOpen ? "pill-chip active" : "pill-chip"}
+              onClick={() => setReportOpen((prev) => !prev)}
+            >
+              + Report
+            </button>
+          ) : null}
           {onRefresh ? (
             <button
               type="button"
@@ -87,6 +143,90 @@ export default function AlertsPanel({
           ) : null}
         </div>
       </div>
+
+      {reportOpen && onReportAlert ? (
+        <form className="compact-planner-form" onSubmit={handleSubmitReport}>
+          <p className="caption muted">
+            To prevent spam, community alerts go live only after 5 distinct commuters report at the
+            same location.
+          </p>
+          {reportError ? (
+            <p className="inline-alert error" role="alert">
+              {reportError}
+            </p>
+          ) : null}
+          {reportNotice ? (
+            <p className="inline-alert warning" role="status">
+              {reportNotice}
+            </p>
+          ) : null}
+          <div className="form-row">
+            <label htmlFor="alert-location">Station / stop / area</label>
+            <input
+              id="alert-location"
+              list="alert-location-options"
+              value={locationName}
+              onChange={(e) => setLocationName(e.target.value)}
+              placeholder="e.g. Majestic, Paldi BRTS, Indiranagar"
+              maxLength={120}
+              required
+            />
+            <datalist id="alert-location-options">
+              {(city.nodes ?? []).map((n) => (
+                <option key={n.id} value={n.name} />
+              ))}
+            </datalist>
+          </div>
+          <div className="form-row">
+            <label htmlFor="alert-line">Line / service</label>
+            <input
+              id="alert-line"
+              value={lineName}
+              onChange={(e) => setLineName(e.target.value)}
+              placeholder="e.g. Purple Line, Janmarg BRTS, BMTC Bus"
+              maxLength={80}
+              required
+            />
+          </div>
+          <div className="form-row">
+            <label htmlFor="alert-severity">Severity</label>
+            <select
+              id="alert-severity"
+              value={severity}
+              onChange={(e) => setSeverity(e.target.value)}
+            >
+              <option value="high">High (halted / major delay)</option>
+              <option value="medium">Medium (crowding / diversion)</option>
+              <option value="low">Low (advisory)</option>
+            </select>
+          </div>
+          <div className="form-row">
+            <label htmlFor="alert-title">What is happening?</label>
+            <input
+              id="alert-title"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Signal delay on eastbound platform"
+              minLength={3}
+              maxLength={120}
+              required
+            />
+          </div>
+          <div className="form-row">
+            <label htmlFor="alert-desc">Details (optional)</label>
+            <input
+              id="alert-desc"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Any helpful context for other commuters"
+              maxLength={280}
+            />
+          </div>
+          <button type="submit" className="primary-cta" disabled={submitting}>
+            {submitting ? "Submitting..." : "Submit report"}
+          </button>
+        </form>
+      ) : null}
 
       {loading && sortedAlerts.length === 0 ? (
         <p className="empty-state">Fetching live transit alerts...</p>
@@ -103,6 +243,11 @@ export default function AlertsPanel({
               <div className="alert-row-header">
                 <span aria-hidden="true">{SEVERITY_ICON[alert.severity] ?? "ℹ️"}</span>
                 <strong>{alert.title}</strong>
+                {alert.isCommunityVerified ? (
+                  <span className="pill-chip static">
+                    ✓ Verified ({alert.reportCount})
+                  </span>
+                ) : null}
               </div>
               <p className="caption muted alert-detail">
                 {alert.description}

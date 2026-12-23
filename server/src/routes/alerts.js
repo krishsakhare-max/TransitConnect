@@ -1,6 +1,8 @@
 // @ts-check
 import { Router } from "express";
-import { cityParamSchema, parseOrThrow } from "../schemas.js";
+import { cityParamSchema, parseOrThrow, reportAlertSchema } from "../schemas.js";
+
+const REQUIRED_ALERT_REPORTS = 5;
 
 const CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -116,11 +118,74 @@ function parseRssItems(xml, city) {
 }
 
 /**
+ * Fetch community-reported alerts that have reached the 5-user threshold in the last 6 hours.
+ * @param {import("pg").Pool} pool
+ * @param {string} city
+ */
+async function getVerifiedCommunityAlerts(pool, city) {
+  const result = await pool.query(
+    `WITH counts AS (
+       SELECT
+         location_key,
+         COUNT(DISTINCT user_id)::int AS report_count,
+         MAX(created_at) AS latest_at
+       FROM community_alert_reports
+       WHERE city_id = $1
+         AND created_at >= now() - interval '6 hours'
+       GROUP BY location_key
+       HAVING COUNT(DISTINCT user_id) >= $2
+     ),
+     latest_reports AS (
+       SELECT DISTINCT ON (location_key)
+         location_key,
+         location_name,
+         line_name,
+         severity,
+         title,
+         description
+       FROM community_alert_reports
+       WHERE city_id = $1
+         AND created_at >= now() - interval '6 hours'
+       ORDER BY location_key, created_at DESC
+     )
+     SELECT
+       c.location_key,
+       c.report_count,
+       c.latest_at,
+       l.location_name,
+       l.line_name,
+       l.severity,
+       l.title,
+       l.description
+     FROM counts c
+     JOIN latest_reports l ON l.location_key = c.location_key
+     ORDER BY c.latest_at DESC
+     LIMIT 20`,
+    [city, REQUIRED_ALERT_REPORTS],
+  );
+
+  return result.rows.map((row) => ({
+    id: `community-${city}-${row.location_key}`,
+    title: `${row.title} (${row.location_name})`,
+    description: row.description
+      ? `Verified by ${row.report_count} commuters at ${row.location_name} • ${row.description}`
+      : `Verified by ${row.report_count} commuters at ${row.location_name}`,
+    severity: row.severity,
+    affectedLines: [row.line_name],
+    publishedAt: new Date(row.latest_at).toISOString(),
+    isLive: true,
+    isCommunityVerified: true,
+    reportCount: row.report_count,
+  }));
+}
+
+/**
  * Create live alerts router.
+ * @param {import("pg").Pool} pool
  * @param {import("express").RequestHandler} requireAuth
  * @returns {import("express").Router}
  */
-export function createAlertsRouter(requireAuth) {
+export function createAlertsRouter(pool, requireAuth) {
   const router = Router();
   router.use(requireAuth);
 
@@ -128,10 +193,12 @@ export function createAlertsRouter(requireAuth) {
     const { city } = parseOrThrow(cityParamSchema, req.params);
     const force = req.query.refresh === "1";
 
+    const communityAlerts = await getVerifiedCommunityAlerts(pool, city);
+
     const cached = cache.get(city);
     if (!force && cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
       res.status(200).json({
-        alerts: cached.alerts,
+        alerts: [...communityAlerts, ...cached.alerts],
         source: "live",
         updatedAt: new Date(cached.fetchedAt).toISOString(),
       });
@@ -148,30 +215,79 @@ export function createAlertsRouter(requireAuth) {
         throw new Error(`RSS HTTP ${response.status}`);
       }
       const xml = await response.text();
-      const alerts = parseRssItems(xml, city);
+      const rssAlerts = parseRssItems(xml, city);
       const now = Date.now();
-      cache.set(city, { fetchedAt: now, alerts });
+      cache.set(city, { fetchedAt: now, alerts: rssAlerts });
 
       res.status(200).json({
-        alerts,
+        alerts: [...communityAlerts, ...rssAlerts],
         source: "live",
         updatedAt: new Date(now).toISOString(),
       });
     } catch {
       if (cached) {
         res.status(200).json({
-          alerts: cached.alerts,
+          alerts: [...communityAlerts, ...cached.alerts],
           source: "cached",
           updatedAt: new Date(cached.fetchedAt).toISOString(),
         });
         return;
       }
       res.status(200).json({
-        alerts: [],
-        source: "unavailable",
+        alerts: communityAlerts,
+        source: communityAlerts.length > 0 ? "live" : "unavailable",
         updatedAt: new Date().toISOString(),
       });
     }
+  });
+
+  router.post("/:city/report", async (req, res) => {
+    const { city } = parseOrThrow(cityParamSchema, req.params);
+    const body = parseOrThrow(reportAlertSchema, req.body);
+    const user = /** @type {import("../auth.js").AuthUser} */ (/** @type {any} */ (req).user);
+
+    const locationKey = body.locationName.trim().toLowerCase().replace(/\s+/g, " ");
+
+    await pool.query(
+      `INSERT INTO community_alert_reports
+         (city_id, user_id, location_key, location_name, line_name, severity, title, description)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (city_id, location_key, user_id)
+       DO UPDATE SET
+         location_name = EXCLUDED.location_name,
+         line_name = EXCLUDED.line_name,
+         severity = EXCLUDED.severity,
+         title = EXCLUDED.title,
+         description = EXCLUDED.description,
+         created_at = now()`,
+      [
+        city,
+        user.id,
+        locationKey,
+        body.locationName,
+        body.lineName,
+        body.severity,
+        body.title,
+        body.description,
+      ],
+    );
+
+    const countRes = await pool.query(
+      `SELECT COUNT(DISTINCT user_id)::int AS report_count
+       FROM community_alert_reports
+       WHERE city_id = $1
+         AND location_key = $2
+         AND created_at >= now() - interval '6 hours'`,
+      [city, locationKey],
+    );
+
+    const reportCount = countRes.rows[0]?.report_count ?? 1;
+    res.status(201).json({
+      verified: reportCount >= REQUIRED_ALERT_REPORTS,
+      reportCount,
+      requiredCount: REQUIRED_ALERT_REPORTS,
+      locationName: body.locationName,
+    });
   });
 
   return router;

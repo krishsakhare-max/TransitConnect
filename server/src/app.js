@@ -180,7 +180,7 @@ export function createApp(pool, config, options = {}) {
 
   const requireAuth = createRequireAuth(pool, config);
   app.use("/api/auth", createAuthRouter(pool, config, requireAuth));
-  app.use("/api/alerts", createAlertsRouter(requireAuth));
+  app.use("/api/alerts", createAlertsRouter(pool, requireAuth));
   app.use(
     "/api/carpool",
     createCarpoolRouter(pool, requireAuth, { carpoolJoinEnabled: config.carpoolJoinEnabled }),

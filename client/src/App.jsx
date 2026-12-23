@@ -7,7 +7,7 @@ import TopBar from "./components/Layout/TopBar.jsx";
 import PlannerPanel from "./components/Planner/PlannerPanel.jsx";
 import RoutesPanel from "./components/Planner/RoutesPanel.jsx";
 import SavedRoutesPanel from "./components/SavedRoutes/SavedRoutesPanel.jsx";
-import { fetchLiveAlerts } from "./api/client.js";
+import { fetchLiveAlerts, reportTransitAlert } from "./api/client.js";
 import { cityConfigs } from "./data/cities/index.js";
 import { useCarpool } from "./hooks/useCarpool.js";
 import { useSavedRoutes } from "./hooks/useSavedRoutes.js";
@@ -497,6 +497,14 @@ export default function App() {
     );
   };
 
+  const handleReportAlert = async (payload) => {
+    const result = await reportTransitAlert(city.id, payload);
+    if (result.verified) {
+      await loadAlerts(true);
+    }
+    return result;
+  };
+
   if (booting) {
     return (
       <main className="loading-shell" aria-busy="true">
@@ -648,6 +656,7 @@ export default function App() {
             updatedAt={liveAlertsState.updatedAt}
             loading={liveAlertsState.loading}
             onRefresh={() => loadAlerts(true)}
+            onReportAlert={handleReportAlert}
             followedLines={followedLines}
             onToggleFollowLine={handleToggleFollowLine}
             onPlanAround={() => {
