@@ -294,11 +294,15 @@ export default function App() {
         ]);
 
         if (!origRes) {
-          setPlanError(`Could not find "${originText}" in ${city.label}.`);
+          setPlanError(
+            `Could not find "${originText}" in ${city.label}. Check the spelling, search for your area name, use live location (🎯), or drop a pin on the map (📌).`,
+          );
           return null;
         }
         if (!destRes) {
-          setPlanError(`Could not find "${destinationText}" in ${city.label}.`);
+          setPlanError(
+            `Could not find "${destinationText}" in ${city.label}. Check the spelling, search for the area name, or drop a pin on the map (📌).`,
+          );
           return null;
         }
 
