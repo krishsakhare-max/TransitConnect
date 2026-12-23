@@ -8,13 +8,24 @@ body {
   padding: 0;
   min-height: 100vh;
   font-family:
-    "Space Grotesk",
+    "Plus Jakarta Sans",
     system-ui,
     -apple-system,
     sans-serif;
-  font-size: 16px;
+  font-size: var(--type-body);
   background: var(--page-bg);
   color: var(--text);
+}
+
+h1,
+h2,
+h3,
+.screen-title,
+.brand-link {
+  font-family:
+    "Space Grotesk",
+    system-ui,
+    sans-serif;
 }
 
 button,
@@ -42,7 +53,7 @@ textarea {
 /* Type scale: 3 sizes only */
 .screen-title {
   font-size: var(--type-title);
-  font-weight: 600;
+  font-weight: 500;
   margin: 0 0 var(--space-3);
 }
 
@@ -264,7 +275,6 @@ textarea {
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   padding: var(--space-3);
-  box-shadow: var(--shadow);
 }
 
 .primary-cta {
@@ -275,13 +285,24 @@ textarea {
   border: none;
   background: var(--accent);
   color: var(--accent-ink);
-  font-weight: 700;
+  font-weight: 500;
   font-size: var(--type-body);
   cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    transform 140ms ease;
+}
+
+.primary-cta:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.primary-cta:active:not(:disabled) {
+  transform: scale(0.99);
 }
 
 .primary-cta:disabled {
-  opacity: 0.6;
+  opacity: 0.55;
   cursor: not-allowed;
 }
 
@@ -296,16 +317,30 @@ textarea {
   color: var(--text);
   cursor: pointer;
   font-size: var(--type-caption);
-  font-weight: 600;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 140ms ease;
+}
+
+.ghost-btn:hover:not(:disabled),
+.icon-btn:hover:not(:disabled) {
+  background: var(--pill-bg);
+}
+
+.ghost-btn:active:not(:disabled),
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .icon-btn.active {
   background: var(--pill-bg);
-  color: var(--accent);
+  color: var(--text);
   border-color: var(--accent);
 }
 
@@ -496,6 +531,15 @@ textarea {
 .results-time-range {
   font-size: var(--type-title);
   font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.alt-card strong,
+.timeline-main-row,
+.route-row-meta,
+.nav-badge,
+.caption {
+  font-variant-numeric: tabular-nums;
 }
 
 .results-header-icons {
@@ -1105,10 +1149,35 @@ textarea {
 }
 
 .corridor-card {
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--surface-elevated);
-  border: 1px solid var(--border);
+  padding: var(--space-3) 0;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.route-bullet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.route-bullet-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--type-caption);
+  font-weight: 500;
 }
 
 .carpool-actions {

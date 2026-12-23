@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Info, Menu, Moon, Sun, TrainFront } from "lucide-react";
 import { cityShortList } from "../../data/cities/index.js";
 
 export default function TopBar({
@@ -72,7 +73,11 @@ export default function TopBar({
           aria-label={`Switch to ${themeMode === "dark" ? "light" : "dark"} mode`}
           title={themeMode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
         >
-          {themeMode === "dark" ? "☀️" : "🌙"}
+          {themeMode === "dark" ? (
+            <Sun size={16} strokeWidth={1.5} />
+          ) : (
+            <Moon size={16} strokeWidth={1.5} />
+          )}
         </button>
 
         <button
@@ -83,7 +88,8 @@ export default function TopBar({
           aria-label="More options"
           onClick={() => setMenuOpen((prev) => !prev)}
         >
-          ☰ More
+          <Menu size={16} strokeWidth={1.5} />
+          <span>More</span>
         </button>
 
         {menuOpen ? (
@@ -101,7 +107,7 @@ export default function TopBar({
                 setMenuOpen(false);
               }}
             >
-              🚇 Routes &amp; Timetables
+              <TrainFront size={15} strokeWidth={1.5} /> Routes &amp; Timetables
             </button>
             <button
               type="button"
@@ -112,7 +118,7 @@ export default function TopBar({
                 setMenuOpen(false);
               }}
             >
-              ℹ️ About transit data
+              <Info size={15} strokeWidth={1.5} /> About transit data
             </button>
             <hr className="menu-divider" />
             <button

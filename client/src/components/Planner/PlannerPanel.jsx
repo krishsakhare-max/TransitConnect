@@ -1,14 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUpDown,
+  Bus,
+  Car,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Crosshair,
+  Footprints,
+  MapPin,
+  RefreshCw,
+  Star,
+  TrainFront,
+} from "lucide-react";
 import { formatCurrency, formatMinutes, searchNominatimPlaces } from "../../lib/planner/index.js";
+import RouteBullet from "../Layout/RouteBullet.jsx";
 
-const MODE_ICON = {
-  metro: "🚇",
-  brts: "🚌",
-  bus: "🚌",
-  walk: "🚶",
-  auto: "🛺",
-  taxi: "🚕",
-};
+function ModeIcon({ mode }) {
+  if (mode === "metro") return <TrainFront size={16} strokeWidth={1.5} />;
+  if (mode === "brts" || mode === "bus") return <Bus size={16} strokeWidth={1.5} />;
+  if (mode === "walk") return <Footprints size={16} strokeWidth={1.5} />;
+  return <Car size={16} strokeWidth={1.5} />;
+}
 
 const TAG_LABELS = {
   fastest: "Fastest",
@@ -255,7 +268,7 @@ export default function PlannerPanel({
                     aria-label="Use my live location"
                     title="Use live location"
                   >
-                    {locating ? "…" : "🎯"}
+                    {locating ? "…" : <Crosshair size={16} strokeWidth={1.5} />}
                   </button>
                   <button
                     type="button"
@@ -264,7 +277,7 @@ export default function PlannerPanel({
                     aria-label="Pick starting point on map"
                     title="Pick on map"
                   >
-                    📌
+                    <MapPin size={16} strokeWidth={1.5} />
                   </button>
                 </>
               }
@@ -278,7 +291,7 @@ export default function PlannerPanel({
                 aria-label="Swap From and To"
                 title="Swap"
               >
-                ⇅
+                <ArrowUpDown size={15} strokeWidth={1.5} />
               </button>
             </div>
 
@@ -300,7 +313,7 @@ export default function PlannerPanel({
                   aria-label="Pick destination on map"
                   title="Pick on map"
                 >
-                  📌
+                  <MapPin size={16} strokeWidth={1.5} />
                 </button>
               }
             />
@@ -312,7 +325,9 @@ export default function PlannerPanel({
               className="compact-chip"
               onClick={() => onChangeDepartureMode(departureMode === "now" ? "custom" : "now")}
             >
-              🕒 {departureMode === "now" ? "Leave now" : customTime} ▾
+              <Clock size={14} strokeWidth={1.5} />
+              <span>{departureMode === "now" ? "Leave now" : customTime}</span>
+              <ChevronDown size={14} strokeWidth={1.5} />
             </button>
             {departureMode === "custom" ? (
               <input
@@ -344,11 +359,13 @@ export default function PlannerPanel({
               {raptorResult.directAuto ? (
                 <div className="alert-actions">
                   <span className="pill-chip static">
-                    🛺 Auto ~{formatCurrency(raptorResult.directAuto.totalFare)} (
+                    <Car size={14} strokeWidth={1.5} /> Auto ~
+                    {formatCurrency(raptorResult.directAuto.totalFare)} (
                     {raptorResult.directAuto.totalMin}m)
                   </span>
                   <span className="pill-chip static">
-                    🚕 Taxi ~{formatCurrency(raptorResult.directAuto.taxiFare)} (
+                    <Car size={14} strokeWidth={1.5} /> Taxi ~
+                    {formatCurrency(raptorResult.directAuto.taxiFare)} (
                     {raptorResult.directAuto.taxiMin}m)
                   </span>
                   {onPreviewDaytime ? (
@@ -437,7 +454,11 @@ export default function PlannerPanel({
                     })
                   }
                 >
-                  {isSaved ? "★" : "☆"}
+                  <Star
+                    size={16}
+                    strokeWidth={1.5}
+                    fill={isSaved ? "currentColor" : "none"}
+                  />
                 </button>
               ) : null}
             </div>
@@ -463,18 +484,23 @@ export default function PlannerPanel({
                 return (
                   <li key={legKey} className="timeline-item">
                     <span className={`mode-dot ${leg.mode}`} aria-hidden="true">
-                      {MODE_ICON[leg.mode] ?? "•"}
+                      <ModeIcon mode={leg.mode} />
                     </span>
                     <div className="timeline-body">
                       {isTransfer ? (
                         <div className="caption accent-text">
-                          🔄 Switch to {leg.routeName} at {leg.from}
+                          <RefreshCw size={12} strokeWidth={1.5} /> Switch to {leg.routeName} at{" "}
+                          {leg.from}
                         </div>
                       ) : null}
 
                       <div className="timeline-main-row">
                         <div>
-                          <strong>{leg.routeName}</strong>{" "}
+                          {isTransit ? (
+                            <RouteBullet name={leg.routeName} mode={leg.mode} />
+                          ) : (
+                            <strong>{leg.routeName}</strong>
+                          )}{" "}
                           {leg.headsign ? (
                             <span className="caption muted">({leg.headsign})</span>
                           ) : null}{" "}
@@ -506,9 +532,16 @@ export default function PlannerPanel({
                             onClick={() => toggleDetails(legKey)}
                             aria-expanded={isOpen}
                           >
-                            {isOpen
-                              ? "Hide stops ▴"
-                              : `Stops (${leg.intermediateStops?.length ?? leg.stopsCount}) ▾`}
+                            {isOpen ? (
+                              <>
+                                Hide stops <ChevronUp size={13} strokeWidth={1.5} />
+                              </>
+                            ) : (
+                              <>
+                                Stops ({leg.intermediateStops?.length ?? leg.stopsCount}){" "}
+                                <ChevronDown size={13} strokeWidth={1.5} />
+                              </>
+                            )}
                           </button>
                           {isOpen ? (
                             <div className="timeline-details caption muted">

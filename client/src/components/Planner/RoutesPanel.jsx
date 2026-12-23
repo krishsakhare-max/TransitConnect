@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { ArrowLeftRight, ChevronUp, Info } from "lucide-react";
+import RouteBullet from "../Layout/RouteBullet.jsx";
 
 function formatFrequency(pattern) {
   if (pattern.tripCount === 1 || pattern.headwayMinutes >= 720) {
@@ -150,7 +152,7 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
             aria-label="About timetable data"
             title="About timetable data"
           >
-            ⓘ
+            <Info size={16} strokeWidth={1.5} />
           </button>
         ) : null}
       </div>
@@ -202,10 +204,9 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
               return (
                 <li key={group.key} className="compact-row">
                   <div className="compact-row-main">
-                    <span className={`line-dot ${group.mode}`} aria-hidden="true" />
                     <div className="compact-row-text">
                       <div className="compact-row-top">
-                        <strong>{group.name}</strong>
+                        <RouteBullet name={group.name} mode={group.mode} />
                         <span className="caption muted">
                           {primary.firstDeparture}–{primary.lastDeparture}
                         </span>
@@ -229,7 +230,7 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
                             }))
                           }
                         >
-                          ⇄
+                          <ArrowLeftRight size={15} strokeWidth={1.5} />
                         </button>
                         <button
                           type="button"
@@ -243,7 +244,11 @@ export default function RoutesPanel({ city, gtfsBundle, onOpenAboutData }) {
                             }))
                           }
                         >
-                          {isExpanded ? "▴" : `+${group.directions.length - 1}`}
+                          {isExpanded ? (
+                            <ChevronUp size={15} strokeWidth={1.5} />
+                          ) : (
+                            `+${group.directions.length - 1}`
+                          )}
                         </button>
                       </div>
                     ) : null}

@@ -1,9 +1,11 @@
+import { AlertTriangle, Bookmark, Compass, Map as MapIcon, Users } from "lucide-react";
+
 export const PRIMARY_TABS = [
-  { id: "plan", label: "Plan", icon: "🧭" },
-  { id: "map", label: "Map", icon: "🗺️" },
-  { id: "alerts", label: "Alerts", icon: "⚠️" },
-  { id: "carpool", label: "Carpool", icon: "👥" },
-  { id: "saved", label: "Saved", icon: "★" },
+  { id: "plan", label: "Plan", Icon: Compass },
+  { id: "map", label: "Map", Icon: MapIcon },
+  { id: "alerts", label: "Alerts", Icon: AlertTriangle },
+  { id: "carpool", label: "Carpool", Icon: Users },
+  { id: "saved", label: "Saved", Icon: Bookmark },
 ];
 
 export default function TabNav({ activeTab, onChangeTab, alertCount = 0 }) {
@@ -35,7 +37,7 @@ export default function TabNav({ activeTab, onChangeTab, alertCount = 0 }) {
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
             <span className="nav-icon" aria-hidden="true">
-              {tab.icon}
+              <tab.Icon size={18} strokeWidth={1.5} />
             </span>
             <span className="nav-label">{tab.label}</span>
             {tab.id === "alerts" && alertCount > 0 ? (

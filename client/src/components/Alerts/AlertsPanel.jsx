@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { AlertCircle, AlertTriangle, Info, RefreshCw, Star } from "lucide-react";
+import RouteBullet from "../Layout/RouteBullet.jsx";
 
 const SEVERITY_RANK = {
   high: 0,
@@ -6,11 +8,11 @@ const SEVERITY_RANK = {
   low: 2,
 };
 
-const SEVERITY_ICON = {
-  high: "🚨",
-  medium: "⚠️",
-  low: "ℹ️",
-};
+function SeverityIcon({ severity }) {
+  if (severity === "high") return <AlertCircle size={16} strokeWidth={1.5} />;
+  if (severity === "medium") return <AlertTriangle size={16} strokeWidth={1.5} />;
+  return <Info size={16} strokeWidth={1.5} />;
+}
 
 const dateFmt = new Intl.DateTimeFormat("en-IN", {
   day: "numeric",
@@ -60,7 +62,7 @@ export default function AlertsPanel({
       });
       if (res.verified) {
         setReportNotice(
-          `Verified by ${res.reportCount} commuters at ${res.locationName}. Alert is now live!`,
+          `Verified by ${res.reportCount} commuters at ${res.locationName}. Alert is now live.`,
         );
         setTitle("");
         setDescription("");
@@ -118,7 +120,7 @@ export default function AlertsPanel({
             className={filterMode === "followed" ? "pill-chip active" : "pill-chip"}
             onClick={() => setFilterMode("followed")}
           >
-            Followed ★ ({followedLines.length})
+            <span>Followed ({followedLines.length})</span>
           </button>
           {onReportAlert ? (
             <button
@@ -138,7 +140,7 @@ export default function AlertsPanel({
               aria-label="Refresh live alerts"
               title="Refresh live alerts"
             >
-              {loading ? "…" : "↻"}
+              <RefreshCw size={15} strokeWidth={1.5} />
             </button>
           ) : null}
         </div>
@@ -233,7 +235,7 @@ export default function AlertsPanel({
       ) : sortedAlerts.length === 0 ? (
         <p className="empty-state">
           {filterMode === "followed"
-            ? "No alerts on your followed lines. Tap ☆ on any line pill to follow it."
+            ? "No alerts on followed lines yet."
             : "No active service alerts right now."}
         </p>
       ) : (
@@ -241,12 +243,12 @@ export default function AlertsPanel({
           {sortedAlerts.map((alert) => (
             <li key={alert.id} className={`alert-row ${alert.severity}`}>
               <div className="alert-row-header">
-                <span aria-hidden="true">{SEVERITY_ICON[alert.severity] ?? "ℹ️"}</span>
+                <span aria-hidden="true">
+                  <SeverityIcon severity={alert.severity} />
+                </span>
                 <strong>{alert.title}</strong>
                 {alert.isCommunityVerified ? (
-                  <span className="pill-chip static">
-                    ✓ Verified ({alert.reportCount})
-                  </span>
+                  <span className="pill-chip static">Verified ({alert.reportCount})</span>
                 ) : null}
               </div>
               <p className="caption muted alert-detail">
@@ -275,7 +277,12 @@ export default function AlertsPanel({
                         onClick={() => onToggleFollowLine?.(line)}
                         title={isFollowed ? `Unfollow ${line}` : `Follow ${line} alerts`}
                       >
-                        {isFollowed ? "★" : "☆"} {line}
+                        <Star
+                          size={12}
+                          strokeWidth={1.5}
+                          fill={isFollowed ? "currentColor" : "none"}
+                        />
+                        <RouteBullet name={line} />
                       </button>
                     );
                   })}
