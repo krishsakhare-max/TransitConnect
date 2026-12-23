@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Bus, ChevronDown, Flame, Info, Layers, Map as MapIcon, Satellite, TrainFront, X } from "lucide-react";
 import { findNodeByQuery } from "../../lib/planner/index.js";
 
 const streetTiles = {
-  url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
-  attribution:
-    '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
+  url: "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 };
 
 const satelliteTiles = {
@@ -16,22 +14,16 @@ const satelliteTiles = {
 };
 
 const modeColors = {
-  metro: "#0b7c67",
-  brts: "#d97706",
-  bus: "#c2410c",
-  walk: "#526473",
-  carpool: "#d9534f",
+  metro: "#3cd2b5",
+  brts: "#ffb454",
+  bus: "#ff8a5b",
+  walk: "#9fb4c4",
+  carpool: "#ff6f61",
 };
 
 function getLineColor(edge) {
-  const line = edge.line ?? "";
-  if (/blue/i.test(line)) return "#1d70b8";
-  if (/red/i.test(line)) return "#d4351c";
-  if (/yellow/i.test(line)) return "#c28b00";
-  if (/purple/i.test(line)) return "#7b2cbf";
-  if (/green/i.test(line)) return "#0b7c67";
   if (edge.mode === "metro") return modeColors.metro;
-  if (/brts|janmarg/i.test(line)) return modeColors.brts;
+  if (/brts|janmarg/i.test(edge.line ?? "")) return modeColors.brts;
   return modeColors.bus;
 }
 
@@ -263,10 +255,10 @@ export default function TransitMap({
         if (intensity < 0.12) continue;
 
         L.circleMarker([stop.lat, stop.lng], {
-          radius: 5 + intensity * 10,
+          radius: 7 + intensity * 15,
           color: "transparent",
-          fillColor: intensity > 0.7 ? "#d9534f" : "#d97706",
-          fillOpacity: 0.08 + intensity * 0.14,
+          fillColor: intensity > 0.7 ? "#ff5a5f" : "#ffb454",
+          fillOpacity: 0.16 + intensity * 0.22,
           interactive: false,
         }).addTo(heatmap);
       }
@@ -285,8 +277,8 @@ export default function TransitMap({
         ],
         {
           color: getLineColor(edge),
-          weight: edge.mode === "walk" ? 2 : 3.5,
-          opacity: 0.65,
+          weight: edge.mode === "metro" ? 3.5 : 2,
+          opacity: 0.55,
           dashArray: edge.mode === "walk" ? "4 6" : undefined,
         },
       ).addTo(edgesLayer);
@@ -518,10 +510,7 @@ export default function TransitMap({
               }}
               aria-expanded={filterOpen}
             >
-              <span>
-                {activeMode === "all" ? "All modes" : activeMode === "metro" ? "Metro" : "Bus"}
-              </span>
-              <ChevronDown size={14} strokeWidth={1.5} />
+              {activeMode === "all" ? "All modes" : activeMode === "metro" ? "Metro" : "Bus"} ▾
             </button>
             {filterOpen ? (
               <div className="floating-popover" role="menu">
@@ -535,17 +524,7 @@ export default function TransitMap({
                       setFilterOpen(false);
                     }}
                   >
-                    {mode === "all" ? (
-                      "All modes"
-                    ) : mode === "metro" ? (
-                      <>
-                        <TrainFront size={14} strokeWidth={1.5} /> Metro
-                      </>
-                    ) : (
-                      <>
-                        <Bus size={14} strokeWidth={1.5} /> Bus
-                      </>
-                    )}
+                    {mode === "all" ? "All modes" : mode === "metro" ? "🚇 Metro" : "🚌 Bus"}
                   </button>
                 ))}
               </div>
@@ -563,7 +542,7 @@ export default function TransitMap({
               aria-expanded={layersOpen}
               aria-label="Map layers"
             >
-              <Layers size={15} strokeWidth={1.5} /> Layers
+              🗂 Layers
             </button>
             {layersOpen ? (
               <div className="floating-popover" role="menu">
@@ -575,7 +554,7 @@ export default function TransitMap({
                     setLayersOpen(false);
                   }}
                 >
-                  <MapIcon size={14} strokeWidth={1.5} /> Street map
+                  🗺 Street map
                 </button>
                 <button
                   type="button"
@@ -585,7 +564,7 @@ export default function TransitMap({
                     setLayersOpen(false);
                   }}
                 >
-                  <Satellite size={14} strokeWidth={1.5} /> Satellite
+                  🛰 Satellite
                 </button>
                 <button
                   type="button"
@@ -595,8 +574,7 @@ export default function TransitMap({
                     setLayersOpen(false);
                   }}
                 >
-                  <Flame size={14} strokeWidth={1.5} />{" "}
-                  {showHeatmap ? "Hide heatmap" : "Show heatmap"}
+                  🔥 {showHeatmap ? "Hide heatmap" : "Show heatmap"}
                 </button>
               </div>
             ) : null}
@@ -610,7 +588,7 @@ export default function TransitMap({
               aria-label="About transit data"
               title="About transit data"
             >
-              <Info size={15} strokeWidth={1.5} />
+              ⓘ
             </button>
           ) : null}
         </div>
@@ -659,7 +637,7 @@ export default function TransitMap({
               onClick={() => setSelectedStop(null)}
               aria-label="Close stop sheet"
             >
-              <X size={16} strokeWidth={1.5} />
+              ✕
             </button>
           </div>
 
@@ -702,7 +680,7 @@ export default function TransitMap({
               onClick={() => onSelectCarpool?.(null)}
               aria-label="Close ride details"
             >
-              <X size={16} strokeWidth={1.5} />
+              ✕
             </button>
           </div>
           <p className="caption">
