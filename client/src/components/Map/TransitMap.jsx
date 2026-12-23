@@ -36,7 +36,7 @@ export default function TransitMap({
   carpoolRequests = [],
   selectedCarpoolId = null,
   onSelectCarpool,
-  onJoinCarpool,
+  onJoinCarpool: _onJoinCarpool,
   onLeaveCarpool,
   onCancelCarpool,
   gtfsData = null,
@@ -686,7 +686,9 @@ export default function TransitMap({
           <p className="caption">
             Driver: <strong>{selectedRide.riderName}</strong> • {selectedRide.acceptedCount}/
             {selectedRide.seatsAvailable} seats
-            {selectedRide.riderEmail ? ` • ${selectedRide.riderEmail}` : " • Join to see contact"}
+            {selectedRide.riderEmail
+              ? ` • ${selectedRide.riderEmail}`
+              : " • Registration paused for safety"}
           </p>
           <div className="sheet-actions">
             {selectedRide.isMine ? (
@@ -709,12 +711,11 @@ export default function TransitMap({
               <button
                 type="button"
                 className="primary-cta"
-                disabled={selectedRide.acceptedCount >= selectedRide.seatsAvailable}
-                onClick={() => onJoinCarpool?.(selectedRide.id)}
+                disabled
+                aria-disabled="true"
+                title="Carpool registration is paused while safety checks are finalized"
               >
-                {selectedRide.acceptedCount >= selectedRide.seatsAvailable
-                  ? "Ride full"
-                  : "Accept ride"}
+                Registration paused
               </button>
             )}
           </div>

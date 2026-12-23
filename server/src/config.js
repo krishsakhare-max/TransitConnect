@@ -21,6 +21,8 @@ const envSchema = z.object({
     .enum(["true", "false", "1", "0", ""])
     .optional()
     .transform((value) => value !== "false" && value !== "0"),
+  CARPOOL_JOIN_ENABLED: z.enum(["true", "false", "1", "0", ""]).optional(),
+  ADMIN_EMAIL: z.string().optional().default(""),
 });
 
 /**
@@ -35,6 +37,8 @@ const envSchema = z.object({
  * @property {string} staticDir
  * @property {string} logLevel
  * @property {boolean} migrateOnStart
+ * @property {boolean} carpoolJoinEnabled
+ * @property {string} adminEmail
  */
 
 /**
@@ -54,6 +58,11 @@ export function loadConfig(env = process.env) {
     .map((origin) => origin.trim())
     .filter(Boolean);
 
+  const carpoolJoinEnabled =
+    data.CARPOOL_JOIN_ENABLED !== undefined && data.CARPOOL_JOIN_ENABLED !== ""
+      ? data.CARPOOL_JOIN_ENABLED === "true" || data.CARPOOL_JOIN_ENABLED === "1"
+      : data.NODE_ENV !== "production";
+
   return {
     databaseUrl: data.DATABASE_URL,
     jwtSecret: data.JWT_SECRET,
@@ -65,5 +74,7 @@ export function loadConfig(env = process.env) {
     staticDir: data.STATIC_DIR.trim(),
     logLevel: data.NODE_ENV === "test" && !env.LOG_LEVEL ? "silent" : data.LOG_LEVEL,
     migrateOnStart: data.MIGRATE_ON_START,
+    carpoolJoinEnabled,
+    adminEmail: data.ADMIN_EMAIL.trim().toLowerCase(),
   };
 }

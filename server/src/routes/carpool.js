@@ -131,9 +131,11 @@ async function listOpenRides(db, cityId, viewerUserId) {
  * Create carpool router.
  * @param {import("pg").Pool} pool
  * @param {import("express").RequestHandler} requireAuth
+ * @param {{ carpoolJoinEnabled?: boolean }} [options]
  * @returns {import("express").Router}
  */
-export function createCarpoolRouter(pool, requireAuth) {
+export function createCarpoolRouter(pool, requireAuth, options = {}) {
+  const carpoolJoinEnabled = options.carpoolJoinEnabled ?? true;
   const router = Router();
   router.use(requireAuth);
 
@@ -212,6 +214,13 @@ export function createCarpoolRouter(pool, requireAuth) {
   });
 
   router.post("/:city/:id/accept", async (req, res) => {
+    if (!carpoolJoinEnabled) {
+      throw new AppError(
+        403,
+        "carpool_paused",
+        "Carpool registration is paused while safety verification is being finalized.",
+      );
+    }
     const { city, id } = parseOrThrow(cityAndIdParamSchema, req.params);
     const user = /** @type {import("../auth.js").AuthUser} */ (/** @type {any} */ (req).user);
 

@@ -22,7 +22,7 @@ export default function CarpoolPanel({
   busyId,
   journeyPlan,
   onCreateRide,
-  onJoinRide,
+  onJoinRide: _onJoinRide,
   onLeaveRide,
   onCancelRide,
   onFocusOnMap,
@@ -268,40 +268,44 @@ export default function CarpoolPanel({
 
         <div className="carpool-section">
           <h3>Open rides</h3>
+          <p className="privacy-note" role="note">
+            Carpool registration is paused while safety verification is being finalized. Rides remain
+            visible on the map.
+          </p>
           {openOtherRides.length === 0 ? (
             <p className="empty-state">No open rides from other commuters right now.</p>
           ) : (
-            openOtherRides.map((ride) => {
-              const isFull = ride.acceptedCount >= ride.seatsAvailable;
-              return (
-                <article key={ride.id} className="corridor-card">
-                  <strong>{renderRouteLabel(ride)}</strong>
-                  <p>
-                    Driver: {ride.riderName} • Departs:{" "}
-                    {timeFormatter.format(new Date(ride.departureAt))} • Seats: {ride.acceptedCount}
-                    /{ride.seatsAvailable}
-                  </p>
-                  {ride.note ? <p className="muted">{ride.note}</p> : null}
-                  <p className="privacy-note">Accept this ride to see their contact details.</p>
-                  <div className="carpool-actions">
-                    <button
-                      type="button"
-                      disabled={isFull || busyId === ride.id}
-                      onClick={() => onJoinRide(ride.id)}
-                    >
-                      {busyId === ride.id ? "Joining..." : isFull ? "Ride full" : "Join ride"}
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button"
-                      onClick={() => onFocusOnMap(ride.id)}
-                    >
-                      Show on map
-                    </button>
-                  </div>
-                </article>
-              );
-            })
+            openOtherRides.map((ride) => (
+              <article key={ride.id} className="corridor-card">
+                <strong>{renderRouteLabel(ride)}</strong>
+                <p>
+                  Driver: {ride.riderName} • Departs:{" "}
+                  {timeFormatter.format(new Date(ride.departureAt))} • Seats: {ride.acceptedCount}
+                  /{ride.seatsAvailable}
+                </p>
+                {ride.note ? <p className="muted">{ride.note}</p> : null}
+                <p className="privacy-note">
+                  Contact sharing and ride registration are paused for safety verification.
+                </p>
+                <div className="carpool-actions">
+                  <button
+                    type="button"
+                    disabled
+                    aria-disabled="true"
+                    title="Carpool registration is paused while safety checks are finalized"
+                  >
+                    Registration paused
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => onFocusOnMap(ride.id)}
+                  >
+                    Show on map
+                  </button>
+                </div>
+              </article>
+            ))
           )}
         </div>
       </div>

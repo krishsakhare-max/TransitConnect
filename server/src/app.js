@@ -181,8 +181,55 @@ export function createApp(pool, config, options = {}) {
   const requireAuth = createRequireAuth(pool, config);
   app.use("/api/auth", createAuthRouter(pool, config, requireAuth));
   app.use("/api/alerts", createAlertsRouter(requireAuth));
-  app.use("/api/carpool", createCarpoolRouter(pool, requireAuth));
+  app.use(
+    "/api/carpool",
+    createCarpoolRouter(pool, requireAuth, { carpoolJoinEnabled: config.carpoolJoinEnabled }),
+  );
   app.use("/api/saved-routes", createSavedRoutesRouter(pool, requireAuth));
+
+  app.get("/api/admin/stats", requireAuth, async (req, res) => {
+    const user = /** @type {import("./auth.js").AuthUser} */ (/** @type {any} */ (req).user);
+    if (!config.adminEmail || user.email.toLowerCase() !== config.adminEmail) {
+      throw new AppError(403, "forbidden", "Admin access required.");
+    }
+
+    const [usersRes, recentRes, savedRes, carpoolRes] = await Promise.all([
+      pool.query(
+        `SELECT
+           COUNT(*)::int AS total_users,
+           COUNT(*) FILTER (WHERE created_at >= now() - interval '24 hours')::int AS users_last_24h,
+           COUNT(*) FILTER (WHERE created_at >= now() - interval '7 days')::int AS users_last_7d
+         FROM users`,
+      ),
+      pool.query(
+        `SELECT name, email, created_at
+         FROM users
+         ORDER BY created_at DESC
+         LIMIT 15`,
+      ),
+      pool.query(`SELECT COUNT(*)::int AS total_saved_routes FROM saved_routes`),
+      pool.query(
+        `SELECT
+           COUNT(*) FILTER (WHERE status = 'open')::int AS open_carpool_requests,
+           COUNT(*)::int AS total_carpool_requests
+         FROM carpool_requests`,
+      ),
+    ]);
+
+    res.status(200).json({
+      totalUsers: usersRes.rows[0].total_users,
+      usersLast24h: usersRes.rows[0].users_last_24h,
+      usersLast7d: usersRes.rows[0].users_last_7d,
+      totalSavedRoutes: savedRes.rows[0].total_saved_routes,
+      openCarpoolRequests: carpoolRes.rows[0].open_carpool_requests,
+      totalCarpoolRequests: carpoolRes.rows[0].total_carpool_requests,
+      recentUsers: recentRes.rows.map((r) => ({
+        name: r.name,
+        email: r.email,
+        createdAt: r.created_at,
+      })),
+    });
+  });
 
   // Unknown API paths always return JSON 404.
   app.use("/api", (_req, res) => {
