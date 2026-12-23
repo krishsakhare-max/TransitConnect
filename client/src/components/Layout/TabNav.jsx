@@ -2,6 +2,7 @@ export const PRIMARY_TABS = [
   { id: "plan", label: "Plan", icon: "🧭" },
   { id: "map", label: "Map", icon: "🗺️" },
   { id: "alerts", label: "Alerts", icon: "⚠️" },
+  { id: "carpool", label: "Carpool", icon: "👥" },
   { id: "saved", label: "Saved", icon: "★" },
 ];
 

@@ -77,11 +77,7 @@ export default function TopBar({
 
         <button
           type="button"
-          className={
-            menuOpen || activeTab === "routes" || activeTab === "carpool"
-              ? "icon-btn active"
-              : "icon-btn"
-          }
+          className={menuOpen || activeTab === "routes" ? "icon-btn active" : "icon-btn"}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
           aria-label="More options"
@@ -106,17 +102,6 @@ export default function TopBar({
               }}
             >
               🚇 Routes &amp; Timetables
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              className={activeTab === "carpool" ? "more-menu-item active" : "more-menu-item"}
-              onClick={() => {
-                onSelectTab("carpool");
-                setMenuOpen(false);
-              }}
-            >
-              👥 Carpool Rides
             </button>
             <button
               type="button"
