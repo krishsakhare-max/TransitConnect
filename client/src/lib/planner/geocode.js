@@ -398,10 +398,9 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
         if (leg.mode === "walk") {
           // Always use the real OSRM walkable foot-network path (handles detours around buildings/blocks/rivers)
           const distanceM = Math.max(Math.round(straightM), osrm.distanceM);
-          const durationMin = Math.max(
-            1,
-            Math.round(distanceM / ((RAPTOR_DEFAULTS.walkSpeedKmh * 1000) / 60)),
-          );
+          const walkBySpeedMin = Math.round(distanceM / ((RAPTOR_DEFAULTS.walkSpeedKmh * 1000) / 60));
+          const walkByOsrmMin = osrm.durationSec > 0 ? Math.round(osrm.durationSec / 60) : 0;
+          const durationMin = Math.max(1, walkByOsrmMin > 0 ? Math.max(walkBySpeedMin, walkByOsrmMin) : walkBySpeedMin);
           return {
             ...leg,
             distanceM,
@@ -410,17 +409,24 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
           };
         }
 
-        // Auto-rickshaw & Taxi: use OSRM road distance + realistic Indian city traffic speed + night fare (23:00-05:00)
+        // Auto-rickshaw & Taxi: use OSRM road distance + OSRM road-segment duration adjusted for Indian city traffic
         const distanceM = Math.max(Math.round(straightM), osrm.distanceM);
         const km = distanceM / 1000;
         const depMin = parseHHMMToMin(leg.departTime);
         const isNight = depMin >= 23 * 60 || depMin < 5 * 60;
+        const isPeak =
+          (depMin >= 8 * 60 + 30 && depMin <= 11 * 60) ||
+          (depMin >= 17 * 60 + 30 && depMin <= 21 * 60);
+        const trafficMult = isNight ? 1.05 : isPeak ? 1.45 : 1.25;
         const nightMult = isNight ? 1.25 : 1.0;
         const speedKmh =
           leg.mode === "taxi"
             ? (RAPTOR_DEFAULTS.taxiSpeedKmh ?? 22)
             : (RAPTOR_DEFAULTS.autoSpeedKmh ?? 18);
-        const durationMin = Math.max(4, Math.round((km / speedKmh) * 60) + 2);
+        const fallbackMin = Math.round((km / speedKmh) * 60) + 2;
+        const osrmMin =
+          osrm.durationSec > 0 ? Math.round((osrm.durationSec / 60) * trafficMult) + 2 : 0;
+        const durationMin = Math.max(4, osrmMin > 0 ? osrmMin : fallbackMin);
         const baseFare =
           leg.mode === "taxi"
             ? RAPTOR_DEFAULTS.taxiBaseInr +
