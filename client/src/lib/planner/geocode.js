@@ -290,6 +290,7 @@ export async function searchNominatimPlaces(query, bounds, cityLabel) {
 }
 
 const osrmCache = new Map();
+const osrmInFlight = new Map();
 
 function formatMinHHMM(totalMin) {
   const norm = ((Math.round(totalMin) % 1440) + 1440) % 1440;
@@ -333,6 +334,9 @@ async function fetchOsrmRoute(profile, fromCoords, toCoords) {
   if (osrmCache.has(key)) {
     return osrmCache.get(key);
   }
+  if (osrmInFlight.has(key)) {
+    return osrmInFlight.get(key);
+  }
 
   const coords = `${fromCoords[1]},${fromCoords[0]};${toCoords[1]},${toCoords[0]}`;
   const urls =
@@ -342,20 +346,25 @@ async function fetchOsrmRoute(profile, fromCoords, toCoords) {
           `https://router.project-osrm.org/route/v1/foot/${coords}?overview=full&geometries=geojson`,
         ]
       : [
-          `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
           `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+          `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
         ];
 
-  let result = null;
-  for (const url of urls) {
-    result = await queryOsrmEndpoint(url);
-    if (result) break;
-  }
+  const promise = (async () => {
+    let result = null;
+    for (const url of urls) {
+      result = await queryOsrmEndpoint(url);
+      if (result) break;
+    }
+    if (result) {
+      osrmCache.set(key, result);
+    }
+    osrmInFlight.delete(key);
+    return result;
+  })();
 
-  if (result) {
-    osrmCache.set(key, result);
-  }
-  return result;
+  osrmInFlight.set(key, promise);
+  return promise;
 }
 
 /**
@@ -402,7 +411,7 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
         }
 
         // Auto-rickshaw & Taxi: use OSRM road distance + realistic Indian city traffic speed + night fare (23:00-05:00)
-        const distanceM = osrm.distanceM;
+        const distanceM = Math.max(Math.round(straightM), osrm.distanceM);
         const km = distanceM / 1000;
         const depMin = parseHHMMToMin(leg.departTime);
         const isNight = depMin >= 23 * 60 || depMin < 5 * 60;
@@ -462,11 +471,16 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
     };
   };
 
-  const [refinedJourneys, directAuto, directTaxi] = await Promise.all([
+  const [refinedJourneys, rawDirectAuto, directTaxi] = await Promise.all([
     Promise.all((raptorResult.journeys ?? []).map(refineSingleJourney)),
     raptorResult.directAuto ? refineSingleJourney(raptorResult.directAuto) : Promise.resolve(null),
     raptorResult.directTaxi ? refineSingleJourney(raptorResult.directTaxi) : Promise.resolve(null),
   ]);
+
+  const directAuto =
+    rawDirectAuto && directTaxi
+      ? { ...rawDirectAuto, taxiFare: directTaxi.totalFare, taxiMin: directTaxi.totalMin }
+      : rawDirectAuto;
 
   const hasWarnings = (raptorResult.warnings ?? []).length > 0;
   const journeys =
