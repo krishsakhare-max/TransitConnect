@@ -37,7 +37,7 @@ export default function TabNav({ activeTab, onChangeTab, alertCount = 0 }) {
             onKeyDown={(event) => handleKeyDown(event, index)}
           >
             <span className="nav-icon" aria-hidden="true">
-              <tab.Icon size={18} strokeWidth={1.5} />
+              <tab.Icon size={22} strokeWidth={isActive ? 2 : 1.5} />
             </span>
             <span className="nav-label">{tab.label}</span>
             {tab.id === "alerts" && alertCount > 0 ? (

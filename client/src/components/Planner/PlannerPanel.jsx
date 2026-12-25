@@ -260,76 +260,77 @@ export default function PlannerPanel({
             onPlanRoute();
           }}
         >
-          <div className="stacked-inputs">
-            <LocationField
-              id="planner-origin"
-              dotClass="origin"
-              label="From"
-              placeholder="From: area, landmark, stop, or address"
-              value={originInput}
-              onChange={onChangeOrigin}
-              onSelectSuggestion={(coords) => onSelectOriginCoords?.(coords)}
-              localIndex={localIndex}
-              city={city}
-              extraButtons={
-                <>
+          <div className="route-fields-row">
+            <div className="stacked-inputs">
+              <span className="connector-line" aria-hidden="true" />
+              <LocationField
+                id="planner-origin"
+                dotClass="origin"
+                label="From"
+                placeholder="From: area, landmark, stop, or address"
+                value={originInput}
+                onChange={onChangeOrigin}
+                onSelectSuggestion={(coords) => onSelectOriginCoords?.(coords)}
+                localIndex={localIndex}
+                city={city}
+                extraButtons={
+                  <>
+                    <button
+                      type="button"
+                      className="field-icon-btn"
+                      disabled={locating}
+                      onClick={onUseLiveLocation}
+                      aria-label="Use my live location"
+                      title="Use live location"
+                    >
+                      {locating ? "…" : <Crosshair size={20} strokeWidth={1.5} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="field-icon-btn"
+                      onClick={() => onPickOnMap("origin")}
+                      aria-label="Pick starting point on map"
+                      title="Pick on map"
+                    >
+                      <MapPin size={20} strokeWidth={1.5} />
+                    </button>
+                  </>
+                }
+              />
+
+              <LocationField
+                id="planner-destination"
+                dotClass="dest"
+                label="To"
+                placeholder="To: area, landmark, stop, or address"
+                value={destinationInput}
+                onChange={onChangeDestination}
+                onSelectSuggestion={(coords) => onSelectDestinationCoords?.(coords)}
+                localIndex={localIndex}
+                city={city}
+                extraButtons={
                   <button
                     type="button"
                     className="field-icon-btn"
-                    disabled={locating}
-                    onClick={onUseLiveLocation}
-                    aria-label="Use my live location"
-                    title="Use live location"
-                  >
-                    {locating ? "…" : <Crosshair size={16} strokeWidth={1.5} />}
-                  </button>
-                  <button
-                    type="button"
-                    className="field-icon-btn"
-                    onClick={() => onPickOnMap("origin")}
-                    aria-label="Pick starting point on map"
+                    onClick={() => onPickOnMap("destination")}
+                    aria-label="Pick destination on map"
                     title="Pick on map"
                   >
-                    <MapPin size={16} strokeWidth={1.5} />
+                    <MapPin size={20} strokeWidth={1.5} />
                   </button>
-                </>
-              }
-            />
-
-            <div className="swap-divider">
-              <button
-                type="button"
-                className="swap-circle-btn"
-                onClick={onSwapLocations}
-                aria-label="Swap From and To"
-                title="Swap"
-              >
-                <ArrowUpDown size={15} strokeWidth={1.5} />
-              </button>
+                }
+              />
             </div>
 
-            <LocationField
-              id="planner-destination"
-              dotClass="dest"
-              label="To"
-              placeholder="To: area, landmark, stop, or address"
-              value={destinationInput}
-              onChange={onChangeDestination}
-              onSelectSuggestion={(coords) => onSelectDestinationCoords?.(coords)}
-              localIndex={localIndex}
-              city={city}
-              extraButtons={
-                <button
-                  type="button"
-                  className="field-icon-btn"
-                  onClick={() => onPickOnMap("destination")}
-                  aria-label="Pick destination on map"
-                  title="Pick on map"
-                >
-                  <MapPin size={16} strokeWidth={1.5} />
-                </button>
-              }
-            />
+            <button
+              type="button"
+              className="swap-circle-btn"
+              onClick={onSwapLocations}
+              aria-label="Swap From and To"
+              title="Swap"
+            >
+              <ArrowUpDown size={16} strokeWidth={1.5} />
+            </button>
           </div>
 
           <div className="planner-chips-row">
@@ -371,18 +372,18 @@ export default function PlannerPanel({
               <div className="alert-headline">{warnings.join(" • ")}</div>
               {raptorResult.directAuto ? (
                 <div className="alert-actions">
-                  <span className="pill-chip static">
-                    <Car size={14} strokeWidth={1.5} /> Auto ~
-                    {formatCurrency(raptorResult.directAuto.totalFare)} (
-                    {raptorResult.directAuto.totalMin}m)
+                  <span className="notice-chip">
+                    <Car size={14} strokeWidth={1.5} /> Auto{" "}
+                    {formatCurrency(raptorResult.directAuto.totalFare)} ·{" "}
+                    {raptorResult.directAuto.totalMin}m
                   </span>
-                  <span className="pill-chip static">
-                    <Car size={14} strokeWidth={1.5} /> Taxi ~
-                    {formatCurrency(raptorResult.directAuto.taxiFare)} (
-                    {raptorResult.directAuto.taxiMin}m)
+                  <span className="notice-chip">
+                    <Car size={14} strokeWidth={1.5} /> Taxi{" "}
+                    {formatCurrency(raptorResult.directAuto.taxiFare)} ·{" "}
+                    {raptorResult.directAuto.taxiMin}m
                   </span>
                   {onPreviewDaytime ? (
-                    <button type="button" className="ghost-btn" onClick={onPreviewDaytime}>
+                    <button type="button" className="text-link-btn" onClick={onPreviewDaytime}>
                       Preview 9:00 am
                     </button>
                   ) : null}
@@ -496,12 +497,16 @@ export default function PlannerPanel({
 
                 return (
                   <li key={legKey} className="timeline-item">
-                    <span className={`mode-dot ${leg.mode}`} aria-hidden="true">
-                      <ModeIcon mode={leg.mode} />
-                    </span>
+                    {isTransit ? (
+                      <RouteBullet name={leg.routeName} mode={leg.mode} tileOnly />
+                    ) : (
+                      <span className={`mode-dot ${leg.mode}`} aria-hidden="true">
+                        <ModeIcon mode={leg.mode} />
+                      </span>
+                    )}
                     <div className="timeline-body">
                       {isTransfer ? (
-                        <div className="caption accent-text">
+                        <div className="caption">
                           <RefreshCw size={12} strokeWidth={1.5} />{" "}
                           {getTransitModeLabel(prevTransit.mode, city.id)} →{" "}
                           {getTransitModeLabel(leg.mode, city.id)} • Switch to {leg.routeName} at{" "}
@@ -511,15 +516,11 @@ export default function PlannerPanel({
 
                       <div className="timeline-main-row">
                         <div>
-                          {isTransit ? (
-                            <RouteBullet name={leg.routeName} mode={leg.mode} />
-                          ) : (
-                            <strong>{leg.routeName}</strong>
-                          )}{" "}
+                          <strong>{leg.routeName}</strong>{" "}
                           {leg.headsign ? (
                             <span className="caption muted">({leg.headsign})</span>
                           ) : null}{" "}
-                          <span className="muted">
+                          <span className="caption muted">
                             {leg.from} → {leg.to}
                           </span>
                         </div>
