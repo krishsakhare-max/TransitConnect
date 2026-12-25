@@ -23,6 +23,19 @@ function ModeIcon({ mode }) {
   return <Car size={16} strokeWidth={1.5} />;
 }
 
+function getTransitModeLabel(mode, cityId) {
+  if (mode === "metro") return "Metro";
+  if (mode === "brts") return "BRTS";
+  if (mode === "bus") return cityId === "ahmedabad" ? "AMTS Bus" : "BMTC Bus";
+  return mode;
+}
+
+function formatLegDistance(distanceM) {
+  const m = Math.round(distanceM);
+  if (m < 1000) return `${m} m`;
+  return `${(m / 1000).toFixed(1)} km`;
+}
+
 const TAG_LABELS = {
   fastest: "Fastest",
   cheapest: "Cheapest",
@@ -489,7 +502,9 @@ export default function PlannerPanel({
                     <div className="timeline-body">
                       {isTransfer ? (
                         <div className="caption accent-text">
-                          <RefreshCw size={12} strokeWidth={1.5} /> Switch to {leg.routeName} at{" "}
+                          <RefreshCw size={12} strokeWidth={1.5} />{" "}
+                          {getTransitModeLabel(prevTransit.mode, city.id)} →{" "}
+                          {getTransitModeLabel(leg.mode, city.id)} • Switch to {leg.routeName} at{" "}
                           {leg.from}
                         </div>
                       ) : null}
@@ -518,8 +533,9 @@ export default function PlannerPanel({
                         {leg.stopsCount > 0
                           ? ` • ${leg.stopsCount} stop${leg.stopsCount === 1 ? "" : "s"}`
                           : ""}
-                        {leg.distanceM > 0 && (leg.mode === "walk" || leg.mode === "auto")
-                          ? ` • ${(leg.distanceM / 1000).toFixed(1)} km`
+                        {leg.distanceM > 0 &&
+                        (leg.mode === "walk" || leg.mode === "auto" || leg.mode === "taxi")
+                          ? ` • ${formatLegDistance(leg.distanceM)}`
                           : ""}
                         {leg.fare > 0 ? ` • ${formatCurrency(leg.fare)}` : ""}
                       </div>

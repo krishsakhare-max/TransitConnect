@@ -360,14 +360,15 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
           1000;
         if (straightM < 25) return leg;
 
-        const osrm = await fetchOsrmRoute("driving", leg.fromCoords, leg.toCoords);
+        const osrmProfile = leg.mode === "walk" ? "foot" : "driving";
+        const osrm = await fetchOsrmRoute(osrmProfile, leg.fromCoords, leg.toCoords);
         if (!osrm) return leg;
 
         if (leg.mode === "walk") {
-          // Use real OSRM street distance unless it's a car-only highway U-turn (> 2x straight line)
-          const useOsrmWalk = osrm.distanceM <= straightM * 2.0;
+          // Use real OSRM foot distance when plausible (>= straight line and <= 1.8x straight line)
+          const useOsrmWalk = osrm.distanceM >= straightM * 0.95 && osrm.distanceM <= straightM * 1.8;
           const distanceM = useOsrmWalk
-            ? osrm.distanceM
+            ? Math.max(Math.round(straightM), osrm.distanceM)
             : Math.round(straightM * RAPTOR_DEFAULTS.detourFactor);
           const durationMin = Math.max(
             1,
