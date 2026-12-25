@@ -303,15 +303,9 @@ function parseHHMMToMin(hhmm) {
   return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
 }
 
-async function fetchOsrmRoute(profile, fromCoords, toCoords) {
-  const key = `${profile}:${fromCoords[0].toFixed(4)},${fromCoords[1].toFixed(4)}->${toCoords[0].toFixed(4)},${toCoords[1].toFixed(4)}`;
-  if (osrmCache.has(key)) {
-    return osrmCache.get(key);
-  }
-
-  const url = `https://router.project-osrm.org/route/v1/${profile}/${fromCoords[1]},${fromCoords[0]};${toCoords[1]},${toCoords[0]}?overview=simplified&geometries=geojson`;
+async function queryOsrmEndpoint(url) {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) return null;
     const data = await res.json();
     const route = data?.routes?.[0];
@@ -324,16 +318,44 @@ async function fetchOsrmRoute(profile, fromCoords, toCoords) {
         ])
       : null;
 
-    const result = {
+    return {
       distanceM: Math.round(route.distance),
       durationSec: Number(route.duration) || 0,
       shape,
     };
-    osrmCache.set(key, result);
-    return result;
   } catch {
     return null;
   }
+}
+
+async function fetchOsrmRoute(profile, fromCoords, toCoords) {
+  const key = `${profile}:${fromCoords[0].toFixed(4)},${fromCoords[1].toFixed(4)}->${toCoords[0].toFixed(4)},${toCoords[1].toFixed(4)}`;
+  if (osrmCache.has(key)) {
+    return osrmCache.get(key);
+  }
+
+  const coords = `${fromCoords[1]},${fromCoords[0]};${toCoords[1]},${toCoords[0]}`;
+  const urls =
+    profile === "foot"
+      ? [
+          `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+          `https://router.project-osrm.org/route/v1/foot/${coords}?overview=full&geometries=geojson`,
+        ]
+      : [
+          `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+          `https://routing.openstreetmap.de/routed-car/route/v1/driving/${coords}?overview=full&geometries=geojson`,
+        ];
+
+  let result = null;
+  for (const url of urls) {
+    result = await queryOsrmEndpoint(url);
+    if (result) break;
+  }
+
+  if (result) {
+    osrmCache.set(key, result);
+  }
+  return result;
 }
 
 /**
