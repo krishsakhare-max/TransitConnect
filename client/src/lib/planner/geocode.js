@@ -365,11 +365,8 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
         if (!osrm) return leg;
 
         if (leg.mode === "walk") {
-          // Use real OSRM foot distance when plausible (>= straight line and <= 1.8x straight line)
-          const useOsrmWalk = osrm.distanceM >= straightM * 0.95 && osrm.distanceM <= straightM * 1.8;
-          const distanceM = useOsrmWalk
-            ? Math.max(Math.round(straightM), osrm.distanceM)
-            : Math.round(straightM * RAPTOR_DEFAULTS.detourFactor);
+          // Always use the real OSRM walkable foot-network path (handles detours around buildings/blocks/rivers)
+          const distanceM = Math.max(Math.round(straightM), osrm.distanceM);
           const durationMin = Math.max(
             1,
             Math.round(distanceM / ((RAPTOR_DEFAULTS.walkSpeedKmh * 1000) / 60)),
@@ -378,7 +375,7 @@ export async function refineJourneysWithStreetDistances(raptorResult) {
             ...leg,
             distanceM,
             durationMin,
-            shape: useOsrmWalk ? (osrm.shape ?? leg.shape) : leg.shape,
+            shape: osrm.shape ?? leg.shape,
           };
         }
 
