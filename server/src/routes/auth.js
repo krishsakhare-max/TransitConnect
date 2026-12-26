@@ -142,7 +142,9 @@ export function createAuthRouter(pool, config, requireAuth) {
   });
 
   router.get("/me", requireAuth, (req, res) => {
-    res.status(200).json({ user: /** @type {any} */ (req).user });
+    const u = /** @type {import("../auth.js").AuthUser} */ (/** @type {any} */ (req).user);
+    const isAdmin = Boolean(config.adminEmail && u.email.toLowerCase() === config.adminEmail);
+    res.status(200).json({ user: { ...u, isAdmin } });
   });
 
   return router;

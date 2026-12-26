@@ -7,7 +7,7 @@ import TopBar from "./components/Layout/TopBar.jsx";
 import PlannerPanel from "./components/Planner/PlannerPanel.jsx";
 import RoutesPanel from "./components/Planner/RoutesPanel.jsx";
 import SavedRoutesPanel from "./components/SavedRoutes/SavedRoutesPanel.jsx";
-import { fetchLiveAlerts, reportTransitAlert } from "./api/client.js";
+import { fetchAdminStats, fetchLiveAlerts, reportTransitAlert } from "./api/client.js";
 import { cityConfigs } from "./data/cities/index.js";
 import { useCarpool } from "./hooks/useCarpool.js";
 import { useSavedRoutes } from "./hooks/useSavedRoutes.js";
@@ -32,6 +32,9 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState("plan");
   const [aboutOpen, setAboutOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [adminStats, setAdminStats] = useState(null);
+  const [adminError, setAdminError] = useState("");
   const [selectedCarpoolId, setSelectedCarpoolId] = useState(null);
   const [isOffline, setIsOffline] = useState(() => !navigator.onLine);
   const [gtfsByCity, setGtfsByCity] = useState({
@@ -509,6 +512,17 @@ export default function App() {
     return result;
   };
 
+  const handleOpenAdminStats = async () => {
+    setAdminOpen(true);
+    setAdminError("");
+    try {
+      const stats = await fetchAdminStats();
+      setAdminStats(stats);
+    } catch (err) {
+      setAdminError(err?.message || "Unable to load admin stats.");
+    }
+  };
+
   if (booting) {
     return (
       <main className="loading-shell" aria-busy="true">
@@ -565,6 +579,7 @@ export default function App() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         onOpenAboutData={() => setAboutOpen(true)}
+        onOpenAdminStats={handleOpenAdminStats}
       />
 
       <main className={activeTab === "map" ? "workspace-main map-mode" : "workspace-main"}>
@@ -608,6 +623,7 @@ export default function App() {
               setCustomTime("09:00");
               runPlan({ depMode: "custom", depTime: "09:00" });
             }}
+            onViewOnMap={() => setActiveTab("map")}
           />
         ) : null}
 
@@ -747,6 +763,64 @@ export default function App() {
                 </li>
               ))}
             </ul>
+          </div>
+        </div>
+      ) : null}
+
+      {adminOpen ? (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin statistics"
+        >
+          <div className="surface-card modal-card">
+            <div className="section-header-row">
+              <h2>App statistics</h2>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setAdminOpen(false)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            {adminError ? (
+              <p className="inline-alert error" role="alert">
+                {adminError}
+              </p>
+            ) : !adminStats ? (
+              <p className="caption muted">Loading stats...</p>
+            ) : (
+              <>
+                <div className="alternatives-strip">
+                  <div className="alt-card">
+                    <span className="caption muted">Total users</span>
+                    <strong>{adminStats.totalUsers}</strong>
+                  </div>
+                  <div className="alt-card">
+                    <span className="caption muted">Last 24h</span>
+                    <strong>{adminStats.usersLast24h}</strong>
+                  </div>
+                  <div className="alt-card">
+                    <span className="caption muted">Last 7d</span>
+                    <strong>{adminStats.usersLast7d}</strong>
+                  </div>
+                </div>
+                <p className="caption muted">
+                  Saved routes: {adminStats.totalSavedRoutes} • Open carpools:{" "}
+                  {adminStats.openCarpoolRequests} / {adminStats.totalCarpoolRequests}
+                </p>
+                <ul className="compact-list">
+                  {(adminStats.recentUsers ?? []).map((u) => (
+                    <li key={u.email} className="compact-row caption">
+                      <strong>{u.name}</strong> ({u.email})
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </div>
         </div>
       ) : null}

@@ -285,3 +285,10 @@ export async function reportTransitAlert(cityId, body) {
     body: JSON.stringify(body),
   });
 }
+
+/**
+ * @returns {Promise<{ totalUsers: number, usersLast24h: number, usersLast7d: number, totalSavedRoutes: number, openCarpoolRequests: number, totalCarpoolRequests: number, recentUsers: Array<{ name: string, email: string, createdAt: string }> }>}
+ */
+export async function fetchAdminStats() {
+  return requestJson("/api/admin/stats");
+}

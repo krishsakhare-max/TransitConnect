@@ -8,6 +8,7 @@ import {
   Clock,
   Crosshair,
   Footprints,
+  Map as MapIcon,
   MapPin,
   RefreshCw,
   Star,
@@ -190,6 +191,7 @@ export default function PlannerPanel({
   isSaved,
   saveFeedback,
   onPreviewDaytime,
+  onViewOnMap,
 }) {
   const [expandedLegs, setExpandedLegs] = useState({});
 
@@ -446,35 +448,48 @@ export default function PlannerPanel({
                 </div>
               </div>
 
-              {raptorResult.originPoint && raptorResult.destPoint ? (
-                <button
-                  type="button"
-                  className={isSaved ? "icon-btn active" : "icon-btn"}
-                  disabled={savingRoute}
-                  aria-label="Save this route"
-                  title={saveFeedback || "Save route"}
-                  onClick={() =>
-                    onSaveRoute({
-                      label: `${raptorResult.originPoint.name} → ${raptorResult.destPoint.name}`,
-                      originId: raptorResult.originPoint.id,
-                      destinationId: raptorResult.destPoint.id,
-                      preference:
-                        selectedJourney.tag === "least-walking"
-                          ? "least_walking"
-                          : selectedJourney.tag === "auto"
-                            ? "fastest"
-                            : selectedJourney.tag,
-                      observedCrowd: "medium",
-                    })
-                  }
-                >
-                  <Star
-                    size={16}
-                    strokeWidth={1.5}
-                    fill={isSaved ? "currentColor" : "none"}
-                  />
-                </button>
-              ) : null}
+              <div className="results-header-icons">
+                {onViewOnMap ? (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="View route on map"
+                    title="View route on map"
+                    onClick={onViewOnMap}
+                  >
+                    <MapIcon size={16} strokeWidth={1.5} />
+                  </button>
+                ) : null}
+                {raptorResult.originPoint && raptorResult.destPoint ? (
+                  <button
+                    type="button"
+                    className={isSaved ? "icon-btn active" : "icon-btn"}
+                    disabled={savingRoute}
+                    aria-label="Save this route"
+                    title={saveFeedback || "Save route"}
+                    onClick={() =>
+                      onSaveRoute({
+                        label: `${raptorResult.originPoint.name} → ${raptorResult.destPoint.name}`,
+                        originId: raptorResult.originPoint.id,
+                        destinationId: raptorResult.destPoint.id,
+                        preference:
+                          selectedJourney.tag === "least-walking"
+                            ? "least_walking"
+                            : selectedJourney.tag === "auto"
+                              ? "fastest"
+                              : selectedJourney.tag,
+                        observedCrowd: "medium",
+                      })
+                    }
+                  >
+                    <Star
+                      size={16}
+                      strokeWidth={1.5}
+                      fill={isSaved ? "currentColor" : "none"}
+                    />
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {saveFeedback ? (

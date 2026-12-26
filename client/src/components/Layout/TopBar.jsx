@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Info, Menu, Moon, Sun, TrainFront } from "lucide-react";
+import { BarChart3, Info, Menu, Moon, Sun, TrainFront } from "lucide-react";
 import { cityShortList } from "../../data/cities/index.js";
 
 export default function TopBar({
@@ -13,6 +13,7 @@ export default function TopBar({
   activeTab,
   onSelectTab,
   onOpenAboutData,
+  onOpenAdminStats,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
@@ -120,6 +121,19 @@ export default function TopBar({
             >
               <Info size={15} strokeWidth={1.5} /> About transit data
             </button>
+            {user?.isAdmin && onOpenAdminStats ? (
+              <button
+                type="button"
+                role="menuitem"
+                className="more-menu-item"
+                onClick={() => {
+                  onOpenAdminStats();
+                  setMenuOpen(false);
+                }}
+              >
+                <BarChart3 size={15} strokeWidth={1.5} /> Admin stats
+              </button>
+            ) : null}
             <hr className="menu-divider" />
             <button
               type="button"

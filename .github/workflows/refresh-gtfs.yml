@@ -1,0 +1,40 @@
+name: Refresh GTFS Data
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  refresh-gtfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      - name: Fetch and build latest GTFS JSON
+        run: npm run fetch:gtfs
+
+      - name: Verify lint and client tests
+        run: npm run lint && npm run test:client
+
+      - name: Commit updated GTFS bundles if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f client/public/data/*.json
+          if git diff --staged --quiet; then
+            echo "No GTFS updates."
+          else
+            git commit -m "chore(data): weekly GTFS refresh"
+            git push
+          fi
